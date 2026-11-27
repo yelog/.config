@@ -1,7 +1,7 @@
 return {
   "stevearc/overseer.nvim",
   init = function()
-    local runtime = require("services.runtime").setup()
+    local runtime = require("services.runtime").setup({ output_limit = 2000 })
     require("services.lifecycle").setup(runtime, {
       render_shutdown_status = require("services.shutdown_dialog").render,
     })
