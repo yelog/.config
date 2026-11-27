@@ -20,6 +20,13 @@
   ],
   "mcp": {
     "servers": {
+      "computer-use": {
+        "type": "local",
+        "command": [
+          "node",
+          "/Users/yelog/.config/magpie/mcp-npm/6c0a33982b0b6055/node_modules/computer-use-mcp/dist/main.js"
+        ]
+      },
       "codegraph": {
         "type": "local",
         "command": [
@@ -30,17 +37,17 @@
       },
       "lazydb": {
         "type": "local",
-        "disabled": false,
         "command": [
-          "lazydb",
+          "/Users/yelog/.local/bin/lazydb",
           "mcp",
           "serve",
           "--project",
-          ".",
+          "/Users/yelog/workspace/lenovo/moss/moss-cloud",
           "--write-policy",
           "non-production"
         ],
-        "cwd": "."
+        "cwd": ".",
+        "disabled": false
       }
     }
   },
