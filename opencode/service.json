@@ -1,3 +1,7 @@
 {
-  "password": "{env:OPENCODE_SERVER_PASSWORD}"
+  "remoteAccepted": true,
+  "password": "{env:OPENCODE_SERVER_PASSWORD}",
+  "remote": {
+    "route": "0a80572a107544f1"
+  }
 }

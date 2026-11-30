@@ -226,8 +226,6 @@ set anyobject
 
 set which-key
 
-set peekaboo
-
 " copilot
 imap <right> <Action>(copilot.applyInlays)
 
