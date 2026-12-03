@@ -203,6 +203,8 @@ noremap \s :%s/<c-r><c-w>/<c-r><c-w>/gI<left><left><left>
 " 普通模式下 Y 复制当前匿名寄存器到 Clipboard
 nnoremap Y :let @+=@"<CR>
 vnoremap Y "+y
+nnoremap <D-c> <Nop>
+xnoremap <D-c> "+y
 " vnoremap Y y :call system("echo '".escape(@", "'")."' \| pbcopy")<CR>
 " nnoremap Y :call system("echo '".escape(@", "'")."' \| pbcopy")<CR>
 
