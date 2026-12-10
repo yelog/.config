@@ -25,6 +25,13 @@
 - 如果用户提出的路径存在错误前提或明显更高的成本，说明实际影响，并给出可执行的替代方案。
 - 用户明确指定的实现方式属于约束时应遵守，除非它会导致正确性、安全性或不可逆风险。
 
+## 浏览器使用
+
+- 用户未明确指定浏览器时，网页浏览、点击、填表、截图、内容提取、Web QA 默认使用 ego-browser。
+- 开始前先读 `~/.codex/skills/ego-browser/SKILL.md`，运行 `ego-browser skill`，再按输出指南使用 `ego-browser nodejs`。
+- 不要仅因为 Playwright 或内置浏览器工具可直接调用就跳过 ego-browser。
+- 只有需要 Playwright Test、CI、Firefox/WebKit、route mock、trace 等 Playwright 专属能力，或用户明确要求 Playwright 时，才使用 Playwright。
+
 ## 实现原则
 
 - 在目标和约束明确的前提下，优先选择全生命周期综合成本较低的方案，而不只追求当前实施成本最低。
