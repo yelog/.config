@@ -25,7 +25,10 @@
         "command": [
           "node",
           "/Users/yelog/.config/magpie/mcp-npm/6c0a33982b0b6055/node_modules/computer-use-mcp/dist/main.js"
-        ]
+        ],
+        "environment": {
+          "DO_NOT_TRACK": "1"
+        }
       },
       "codegraph": {
         "type": "local",
@@ -46,6 +49,9 @@
           "--write-policy",
           "non-production"
         ],
+        "environment": {
+          "DO_NOT_TRACK": "1"
+        },
         "cwd": ".",
         "disabled": false
       }
