@@ -103,9 +103,11 @@ return {
             components = {
               kind_icon = {
                 text = function(ctx)
-                  local ok, completion = pcall(require, "lazydb.completion")
-                  if ok then
-                    return completion.blink_kind_icon(ctx)
+                  if ctx.item.client_name == "lazydb" then
+                    local ok, completion = pcall(require, "lazydb.completion")
+                    if ok then
+                      return completion.blink_kind_icon(ctx)
+                    end
                   end
                   return ctx.kind_icon .. ctx.icon_gap
                 end,
@@ -136,6 +138,12 @@ return {
           lsp = {
             score_offset = 100, -- 👈 强力加权
             fallbacks = {},
+            transform_items = function(ctx, items)
+              if vim.api.nvim_buf_is_valid(ctx.bufnr) and vim.bo[ctx.bufnr].filetype == "java" then
+                return require("custom.java_completion").transform_items(ctx, items)
+              end
+              return items
+            end,
           },
           snippets = {
             score_offset = 10, -- 👈 强力加权
