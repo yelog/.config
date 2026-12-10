@@ -149,6 +149,15 @@ return {
     ft = { "markdown" },
     build = "npm install",
   },
+  {
+    "lehanguyen97/mddog.nvim",
+    cmd = "Mddog",
+    dependencies = { "folke/snacks.nvim" },
+    opts = {
+      backend = "snacks",
+      keymap = false, -- Ctrl-P already switches to the previous buffer.
+    },
+  },
   -- {
   --   'epilande/checkbox-cycle.nvim',
   --   ft = 'markdown',
