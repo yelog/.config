@@ -22,7 +22,7 @@ return {
           jdtls_path .. "/bin/jdtls",
           "--jvm-arg=-javaagent:" .. jdtls_path .. "/lombok.jar",
           "--jvm-arg=-Xms256m",
-          "--jvm-arg=-Xmx4G",
+          "--jvm-arg=-Xmx8G",
           "--jvm-arg=-DDetectVMInstallationsJob.disabled=true",
           "--jvm-arg=-Dm2e.project.cache.size=128",
           "-configuration",
@@ -117,7 +117,7 @@ return {
         settings = {
           java = {
             configuration = {
-              updateBuildConfiguration = "interactive",
+              updateBuildConfiguration = "automatic",
               runtimes = runtimes,
             },
             maven = {

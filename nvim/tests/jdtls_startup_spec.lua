@@ -121,6 +121,11 @@ assert(
 )
 assert_equal(true, first_config.settings.java.autobuild.enabled, "Automatic builds should remain enabled")
 assert_equal(
+  "automatic",
+  first_config.settings.java.configuration.updateBuildConfiguration,
+  "Changes to build files should refresh the project classpath without prompting"
+)
+assert_equal(
   true,
   first_config.settings.java.maven.downloadSources,
   "Dependency source navigation should remain enabled"

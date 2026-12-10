@@ -88,6 +88,14 @@ local function restart_client(client)
     return false
   end
 
+  local namespace_name = ("nvim.lsp.%s.%d"):format(client.name, client.id)
+  for namespace, config in pairs(vim.diagnostic.get_namespaces()) do
+    if config.name == namespace_name then
+      vim.diagnostic.reset(namespace)
+      break
+    end
+  end
+
   return buffers
 end
 
