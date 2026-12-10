@@ -90,7 +90,7 @@ return {
   -- },
   {
     "yelog/marklive.nvim",
-    dependencies = { 'nvim-treesitter/nvim-treesitter' },
+    dependencies = { 'nvim-treesitter/nvim-treesitter', 'folke/snacks.nvim' },
     lazy = true,
     ft = { "markdown", "Avante" },
     -- When dev is true, This plugin will use {config.dev.path}/markdown-preview.nvim/ instead of fetching it from GitHub https://lazy.folke.io/spec/examples
@@ -134,6 +134,7 @@ return {
       -- 2. 'normal-line': show origin content of current line when normal mode and cursor is on the line
       -- 3. 'insert-all': show origin content of all when insert mode
       show_mode = 'normal-line',
+      block_preview = { enabled = true },
       filetype = { "markdown", "Avante" }, -- or {"*.md", "*.wiki"}
       action = {
         list = {
