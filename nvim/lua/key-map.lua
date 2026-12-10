@@ -289,6 +289,7 @@ local function open_files_with_optional_query()
   end
 
   Snacks.picker.files({
+    cwd = vim.fs.root(0, ".git") or vim.fn.getcwd(0),
     pattern = query,
     hidden = true,
     format = require("custom.file_picker").format,

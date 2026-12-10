@@ -77,6 +77,8 @@ assert_contains(lsp, "vim.lsp.enable('yamlls')", "Neovim should enable the YAML 
 assert_contains(snacks, '{ "<leader>bS"', "Scratch selection should use the Buffer namespace")
 assert_not_contains(snacks, '{ "<leader>S"', "Scratch selection should not replace the save mapping")
 assert_contains(keymaps, "Snacks.picker.files({", "File search should use Snacks' path-aware highlighter")
+assert_contains(keymaps, 'cwd = vim.fs.root(0, ".git") or vim.fn.getcwd(0)',
+  "File search should stay at the Git project root instead of a nested Rooter directory")
 assert_contains(keymaps, 'format = require("custom.file_picker").format',
   "File search should map path matches onto its filename-first display")
 assert_contains(keymaps, 'on_match = require("custom.file_picker").on_match',
