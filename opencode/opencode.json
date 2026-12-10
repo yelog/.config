@@ -1,5 +1,5 @@
 {
-  "model": "magpie/group/smart-split",
+  "model": "magpie/group/smart-split#high",
   "$schema": "https://opencode.ai/config.json",
   "permissions": [
     {
