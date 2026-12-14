@@ -292,6 +292,7 @@ local function open_files_with_optional_query()
     cwd = vim.fs.root(0, ".git") or vim.fn.getcwd(0),
     pattern = query,
     hidden = true,
+    on_show = require("custom.picker_git").attach,
     format = require("custom.file_picker").format,
     matcher = {
       on_match = require("custom.file_picker").on_match,

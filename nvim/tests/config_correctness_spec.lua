@@ -79,6 +79,8 @@ assert_not_contains(snacks, '{ "<leader>S"', "Scratch selection should not repla
 assert_contains(keymaps, "Snacks.picker.files({", "File search should use Snacks' path-aware highlighter")
 assert_contains(keymaps, 'cwd = vim.fs.root(0, ".git") or vim.fn.getcwd(0)',
   "File search should stay at the Git project root instead of a nested Rooter directory")
+assert_contains(keymaps, 'on_show = require("custom.picker_git").attach',
+  "File search should initialize Git highlighting when the picker opens")
 assert_contains(keymaps, 'format = require("custom.file_picker").format',
   "File search should map path matches onto its filename-first display")
 assert_contains(keymaps, 'on_match = require("custom.file_picker").on_match',

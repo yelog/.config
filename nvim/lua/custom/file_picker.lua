@@ -1,4 +1,5 @@
 local M = {}
+local picker_git = require("custom.picker_git")
 
 local function fuzzy_positions(needle, haystack)
   local from = 1
@@ -151,7 +152,7 @@ function M.format(item, picker)
   end
   local content_offset = Snacks.picker.highlight.offset(ret)
 
-  ret[#ret + 1] = { filename, "SnacksPickerFile" }
+  ret[#ret + 1] = { filename, picker_git.highlight(item, picker) or "SnacksPickerFile" }
   if dir then
     ret[#ret + 1] = { " " }
     ret[#ret + 1] = { dir, "SnacksPickerDir" }

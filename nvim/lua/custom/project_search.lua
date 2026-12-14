@@ -1,4 +1,5 @@
 local M = {}
+local picker_git = require("custom.picker_git")
 
 local states = {}
 local nbsp = "\194\160"
@@ -157,6 +158,29 @@ local function finder(opts, ctx)
   return require("snacks.picker.source.grep").grep(effective, ctx)
 end
 
+local function set_preview_title(picker, item)
+  local file = item.file
+  local cwd = item.cwd or vim.uv.cwd()
+  local relative = file and (vim.fs.relpath(cwd, file) or file) or nil
+  item.title = relative
+
+  if relative then
+    local filename = vim.fn.fnamemodify(relative, ":t")
+    local directory = vim.fn.fnamemodify(relative, ":h")
+    local icon, icon_hl = Snacks.util.icon(filename, "file", {
+      fallback = picker.opts.icons.files,
+    })
+    local title = {
+      { icon .. " ", icon_hl },
+      { filename, picker_git.highlight(item, picker) or "SnacksPickerFile" },
+    }
+    if directory ~= "." then
+      title[#title + 1] = { string.rep(nbsp, 3) .. directory, "SnacksPickerComment" }
+    end
+    set_title(picker, "preview", title)
+  end
+end
+
 local function on_show(picker)
   M.update_toolbar(picker)
   M.update_results(picker, picker:is_active())
@@ -164,6 +188,12 @@ local function on_show(picker)
     return
   end
   picker._project_search_attached = true
+  picker_git.attach(picker, function(p)
+    if p.preview.item then
+      set_preview_title(p, p.preview.item)
+      p:update_titles()
+    end
+  end)
   local previous = picker.matcher.opts.on_done
   picker.matcher.opts.on_done = function(...)
     if previous then
@@ -179,26 +209,7 @@ end
 
 local function preview(ctx)
   local file = ctx.item.file
-  local cwd = ctx.item.cwd or vim.uv.cwd()
-  local relative = file and (vim.fs.relpath(cwd, file) or file) or nil
-  ctx.item.title = relative
-
-  if relative then
-    local filename = vim.fn.fnamemodify(relative, ":t")
-    local directory = vim.fn.fnamemodify(relative, ":h")
-    local icon, icon_hl = Snacks.util.icon(filename, "file", {
-      fallback = ctx.picker.opts.icons.files,
-    })
-    local title = {
-      { icon .. " ", icon_hl },
-      { filename, "SnacksPickerFile" },
-    }
-    if directory ~= "." then
-      title[#title + 1] = { string.rep(nbsp, 3) .. directory, "SnacksPickerComment" }
-    end
-    ctx.picker.layout.wins.preview.meta.title_tpl = title
-  end
-
+  set_preview_title(ctx.picker, ctx.item)
   Snacks.picker.preview.file(ctx)
   if file and file:match("%.properties$") then
     local buf = ctx.preview.win.buf
@@ -216,7 +227,7 @@ local function preview(ctx)
   end
 end
 
-local function format(item)
+local function format(item, picker)
   local ret = {}
   if item.line then
     Snacks.picker.highlight.format(item, item.line, ret)
@@ -233,10 +244,8 @@ local function format(item)
     ret[#ret + 1] = {
       col = 0,
       virt_text = {
-        {
-          string.format("%s %d", vim.fn.fnamemodify(item.file, ":t"), item.pos and item.pos[1] or 0),
-          "SnacksPickerComment",
-        },
+        { vim.fn.fnamemodify(item.file, ":t"), picker_git.highlight(item, picker) or "SnacksPickerComment" },
+        { " " .. (item.pos and item.pos[1] or 0), "SnacksPickerComment" },
       },
       virt_text_pos = "right_align",
       hl_mode = "combine",

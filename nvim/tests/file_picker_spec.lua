@@ -3,6 +3,11 @@ vim.opt.rtp:append(config_root)
 vim.opt.rtp:append(vim.fn.stdpath("data") .. "/lazy/snacks.nvim")
 
 local matcher = require("snacks.picker.core.matcher").new()
+package.loaded["custom.picker_git"] = {
+  highlight = function(item, picker)
+    return picker.highlights[item.file]
+  end,
+}
 local file_picker = require("custom.file_picker")
 
 matcher:init("gateway/pom.xml")
@@ -49,10 +54,11 @@ assert(table.concat(nested_highlight):lower() == "srcmainjavaappli",
 
 _G.Snacks = require("snacks")
 
-local function assert_format(icon_enabled, icon_width)
+local function assert_format(icon_enabled, icon_width, git_hl)
   local original_icon = Snacks.util.icon
   Snacks.util.icon = function() return string.rep("I", icon_width), "Special" end
   local formatted = file_picker.format({ text = path, file = path, idx = 1, score = 0 }, {
+    highlights = { [path] = git_hl },
     matcher = matcher,
     opts = {
       icons = { files = { enabled = icon_enabled } },
@@ -65,19 +71,23 @@ local function assert_format(icon_enabled, icon_width)
   local prefix = icon_enabled and string.rep(" ", icon_width) or ""
   assert(text == prefix .. display, "formatter should render filename first without repeating it in the directory")
 
-  local actual = {}
+  local actual, groups = {}, {}
   for _, mark in ipairs(extmarks) do
     if mark.hl_group == "SnacksPickerMatch" then
       actual[#actual + 1] = mark.col
+    elseif mark.end_col then
+      groups[text:sub(mark.col + 1, mark.end_col)] = mark.hl_group
     end
   end
+  assert(groups["pom.xml"] == (git_hl or "SnacksPickerFile"), "filename should use Git or the default file color")
+  assert(groups["moss-gateway"] == "SnacksPickerDir", "directory should keep its own color")
   local expected = vim.tbl_map(function(pos) return pos - 1 + #prefix end, mapped)
   assert(vim.deep_equal(actual, expected), "match highlights should account for the rendered icon width")
 end
 
 assert_format(false, 0)
-assert_format(true, 2)
-assert_format(true, 4)
+assert_format(true, 2, "IgitHunkChange")
+assert_format(true, 4, "IgitHunkAdd")
 
 local exact = file_picker.filename_match_bonus("gateway/pom.xml", "moss-gateway/pom.xml")
 local boundary = file_picker.filename_match_bonus("gateway/appli", "moss-gateway/MossGatewayApplication.java")
