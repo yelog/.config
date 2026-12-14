@@ -5,7 +5,7 @@ vim.opt.rtp:append(vim.fn.stdpath("data") .. "/lazy/snacks.nvim")
 local matcher = require("snacks.picker.core.matcher").new()
 package.loaded["custom.picker_git"] = {
   highlight = function(item, picker)
-    return picker.highlights[item.file]
+    return picker.highlights and picker.highlights[item.file]
   end,
 }
 local file_picker = require("custom.file_picker")
@@ -103,5 +103,50 @@ assert(fuzzy > directory_only, "fuzzy filename matches should rank above directo
 local ranked = { score = 100, file = "moss-gateway/MossGatewayApplication.java" }
 file_picker.on_match({ pattern = "gateway/appli" }, ranked)
 assert(ranked.score == 100 + boundary, "on_match should add the current query's filename quality bonus")
+
+local tmp = vim.fn.tempname()
+vim.fn.mkdir(tmp .. "/project/src", "p")
+vim.env.XDG_DATA_HOME = tmp .. "/data"
+local root = vim.uv.fs_realpath(tmp) .. "/project/"
+for _, name in ipairs({ ".git", "current.txt", "src/recent.txt", "older.txt", "src/.unseen.txt", "../other.txt" }) do
+  vim.fn.writefile({ "unseen" }, root .. name)
+end
+vim.v.oldfiles = {
+  root .. "current.txt", root .. "src/recent.txt", root .. "../other.txt",
+  root .. "missing.txt", root .. "older.txt", root .. "src/recent.txt",
+}
+package.loaded["Comment.api"] = {}
+require("key-map")
+vim.cmd.edit(vim.fn.fnameescape(root .. "current.txt"))
+local function open_picker()
+  vim.fn.maparg("<D-S-O>", "n", false, true).callback()
+  return assert(Snacks.picker.get({ source = "files", tab = false })[1])
+end
+
+local picker = open_picker()
+local function results(pattern)
+  if pattern then
+    picker.input:set(pattern)
+    picker:find({ refresh = false })
+  end
+  assert(vim.wait(3000, function() return picker.shown and not picker:is_active() end), "file picker did not settle")
+  return vim.tbl_map(function(item) return item.text end, picker:items())
+end
+
+local recent = { "src/recent.txt", "older.txt" }
+assert(vim.deep_equal(results(), recent), "opening should show only existing project history in recent order")
+assert(vim.deep_equal(results("unseen"), { "src/.unseen.txt" }), "typing should search even unvisited hidden files")
+assert(vim.deep_equal(results("current"), { "current.txt" }), "normal search should include the current file")
+assert(vim.deep_equal(results(""), recent), "clearing the query should restore the original recent files")
+picker:close()
+
+vim.v.oldfiles = { root .. "current.txt", root .. "missing.txt", root .. "../other.txt" }
+picker = open_picker()
+local project_files = { "current.txt", "older.txt", "src/.unseen.txt", "src/recent.txt" }
+assert(vim.deep_equal(vim.fn.sort(results()), project_files), "no usable history should show all project files")
+assert(vim.deep_equal(results("unseen"), { "src/.unseen.txt" }), "search should still filter the fallback list")
+assert(vim.deep_equal(vim.fn.sort(results("")), project_files), "clearing should restore the fallback list")
+picker:close()
+vim.fn.delete(tmp, "rf")
 
 print("file-picker-tests: ok")

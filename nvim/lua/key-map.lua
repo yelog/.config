@@ -278,6 +278,17 @@ local function sanitize(q)
   return q
 end
 
+local function recent_or_project_files(opts, ctx)
+  local recent = require("snacks.picker.source.recent").files(opts, ctx)
+  local files = require("snacks.picker.source.files").files(opts, ctx)
+  return function(emit)
+    recent(emit)
+    if ctx.picker:empty() then
+      files(emit)
+    end
+  end
+end
+
 local function open_files_with_optional_query()
   local mode = vim.fn.mode()
   local query
@@ -288,10 +299,24 @@ local function open_files_with_optional_query()
     vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<Esc>", true, false, true), "nx", false)
   end
 
+  local current_file = vim.api.nvim_buf_get_name(0)
   Snacks.picker.files({
     cwd = vim.fs.root(0, ".git") or vim.fn.getcwd(0),
     pattern = query,
     hidden = true,
+    finder = { recent_or_project_files, "files" },
+    filter = {
+      cwd = true,
+      transform = function(_, filter)
+        filter.source_id = filter:is_empty() and 1 or 2
+      end,
+    },
+    transform = function(item, ctx)
+      if not item.recent then return end
+      local path = vim.fs.relpath(ctx:cwd(), item.file)
+      if not path or item.file == current_file then return false end
+      item.text, item.file, item.cwd = path, path, ctx:cwd()
+    end,
     on_show = require("custom.picker_git").attach,
     format = require("custom.file_picker").format,
     matcher = {
