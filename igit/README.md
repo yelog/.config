@@ -36,10 +36,13 @@ selection. Selectors do not build IGit automatically.
 
 From inside Neovim, use `:!ig-use debug`, `:!ig-use stable`, or `:!ig-use status`.
 The plugin accepts a command callback and includes its resolved executable in the
-session identity. Stable and debug retain separate jobs; switching back resumes
-the corresponding existing session. Cmd+G hides the Neovim terminal without
-stopping its process. Quit with IGit's `q` before testing a rebuilt binary at the
-same path. Existing IGit processes keep running their original build.
+session identity. Stable and debug retain separate jobs. Switching back resumes
+the corresponding existing session. Quit with IGit's `q` before testing a rebuilt
+binary at the same path. Existing IGit processes keep running their original build.
+
+In Neovim, Cmd+G opens Commit or hides the visible IGit window without stopping
+its process. Cmd+Shift+G opens or resumes Push from Normal, Insert, or Terminal
+mode, including from Commit. Review and confirm the push separately in IGit.
 
 After first installing this configuration, restart existing Neovim instances once
 to load the callback support and configuration. Subsequent version switches need

@@ -15,6 +15,13 @@ return {
       desc = "Toggle IGit",
     },
     {
+      "<D-S-G>",
+      -- Leave the previous terminal first so Push receives input immediately.
+      [[<C-\><C-n><Cmd>Igit push<CR>]],
+      mode = { "n", "i", "t" },
+      desc = "Open IGit Push",
+    },
+    {
       "<leader>gi",
       function()
         require("igit").open()
