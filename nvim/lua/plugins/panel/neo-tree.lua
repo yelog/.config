@@ -85,6 +85,27 @@ return {
           }
         },
       },
+      commands = {
+        igit_history = function(state)
+          local node = state.tree:get_node()
+          if not node or not node.path or not vim.startswith(node.path, "/") then
+            return
+          end
+          if node.type == "file" then
+            local buf = node.extra and node.extra.bufnr
+            if buf and (not vim.api.nvim_buf_is_valid(buf) or vim.bo[buf].buftype ~= "") then
+              return
+            end
+            require("igit").open("log", { file = node.path })
+          elseif node.type == "directory" then
+            if node.is_link then
+              vim.notify("IGit cannot show history for a directory symlink", vim.log.levels.WARN)
+              return
+            end
+            require("igit").open("log", { directory = node.path })
+          end
+        end,
+      },
       window = {
         position = "left",
         width = 40,
@@ -93,6 +114,7 @@ return {
           nowait = true,
         },
         mappings = {
+          ["<D-S-H>"] = { "igit_history", desc = "IGit file or directory history" },
           ["<space>"] = {
             "toggle_node",
             nowait = false, -- disable `nowait` if you have existing combos starting with this char that you want to use
