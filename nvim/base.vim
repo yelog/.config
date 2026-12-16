@@ -241,7 +241,16 @@ let g:python3_host_prog='/usr/local/bin/python3'
 " === Terminal Behaviors
 " ===
 let g:neoterm_autoscroll = 1
-autocmd TermOpen term://* startinsert
+" 后台启动的终端可能只在 TermOpen 期间临时成为当前缓冲区。
+lua << EOF
+vim.api.nvim_create_autocmd("TermOpen", {
+  group = vim.api.nvim_create_augroup("terminal_startinsert", { clear = true }),
+  pattern = "term://*",
+  callback = vim.schedule_wrap(function(event)
+    if vim.api.nvim_get_current_buf() == event.buf then vim.cmd.startinsert() end
+  end),
+})
+EOF
 "tnoremap <C-N> <C-\><C-N>
 "tnoremap <C-O> <C-\><C-N><C-O>
 let g:terminal_color_0  = '#000000'

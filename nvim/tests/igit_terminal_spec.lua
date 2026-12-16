@@ -6,7 +6,7 @@ package.path = table.concat({
   package.path,
 }, ";")
 
-local terminal = require("custom.igit_terminal")
+local terminal = require("custom.terminal_panes")
 local api = vim.api
 vim.o.columns = 140
 vim.o.lines = 40

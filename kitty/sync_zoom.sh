@@ -45,7 +45,7 @@ if [ -n "$SOURCE_PID" ]; then
         [ -S "$server" ] || continue
         is_descendant "$(basename "$server")" "$SOURCE_PID" || continue
         handled=$("$NVIM" --server "$server" --remote-expr \
-            "luaeval('require(\"custom.igit_terminal\").toggle_maximize() and 1 or 0')" 2>/dev/null)
+            "luaeval('require(\"custom.terminal_panes\").toggle_maximize() and 1 or 0')" 2>/dev/null)
         if [ "$handled" = 1 ]; then
             exit 0
         fi

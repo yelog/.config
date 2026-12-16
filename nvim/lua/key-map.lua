@@ -493,7 +493,7 @@ map("i", "<D-C-S-l>", function() require("smart-splits").resize_right() end, { d
 -- Called by kitty sync_zoom.sh via nvim --remote-send
 -- @param action string|nil: "zoom" | "unzoom" | nil (toggle)
 function SmartZoom(action)
-  if action == nil and require("custom.igit_terminal").toggle_maximize() then
+  if action == nil and require("custom.terminal_panes").toggle_maximize() then
     return
   end
 
