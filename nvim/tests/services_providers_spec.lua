@@ -39,13 +39,21 @@ assert_equal("com.example.order.OrderApplication", spring.metadata.main_class,
 assert_equal(project_root, spring.metadata.project_root, "Spring definitions should retain the project root")
 assert_equal("ALWAYS", spring.env.SPRING_OUTPUT_ANSI_ENABLED,
   "Spring services should force application ANSI colors through non-TTY pipes")
-assert_equal({ "mvn", "-Pdev", "-Dstyle.color=always", "spring-boot:run", "-Dspring-boot.run.mainClass=com.example.order.OrderApplication" },
-  spring.prepare(spring, "dev"), "Spring preparation should inject the selected Maven profile")
-assert_equal({
-  "mvn", "-Pdev", "-Dstyle.color=always", "spring-boot:run", "-Dspring-boot.run.mainClass=com.example.order.OrderApplication",
-  "-Dspring-boot.run.jvmArguments=-Xmx1g", "-Dspring-boot.run.arguments=--server.port=8081",
-}, spring.prepare(spring, "dev", { vmArgs = "-Xmx1g", programArgs = "--server.port=8081" }),
-  "Spring preparation should inject service JVM and program arguments")
+local workspace = require("services.java_workspace")
+assert(type(spring.prepare_launch) == "function", "Maven Run should prepare a workspace JVM")
+assert_equal({ "mvn", "-Pdev", "compile" }, workspace.build_command(spring, "dev"),
+  "a single-module service should compile from its project root")
+local nested = project_root .. "/apps/order"
+local nested_source = nested .. "/src/main/java/example"
+vim.fn.mkdir(nested_source, "p")
+vim.fn.writefile({ "<project><artifactId>order-server</artifactId></project>" }, nested .. "/pom.xml")
+vim.fn.writefile({ "package example;", "@SpringBootApplication", "class Server {}" }, nested_source .. "/Server.java")
+local definitions = springboot.discover({ dir = nested })
+local server = assert(vim.iter(definitions):find(function(item) return item.name == "Server" end))
+assert_equal({ "mvn", "-Pdev", "-pl", "apps/order", "-am", "compile" }, workspace.build_command(server, "dev"),
+  "nested services must compile their upstream modules in the same reactor")
+assert_equal("order-server", server.metadata.project_name, "JDT LS needs the artifact ID, not the directory name")
+vim.fn.delete(project_root .. "/apps", "rf")
 
 local spring_metadata = vim.deepcopy(spring.metadata)
 assert(spring.parse_line(spring_metadata, "Tomcat started on port(s): 8080 (http) with context path '/api'"),

@@ -25,6 +25,7 @@ vim.fn.writefile({}, mason_root .. "/packages/java-test/extension/server/com.mic
 vim.fn.writefile({}, mason_root .. "/packages/java-test/extension/server/jacocoagent.jar")
 vim.fn.writefile({}, mason_root .. "/packages/jdtls/plugins/org.eclipse.m2e.jdt_1.jar")
 
+local workspace = require("services.java_workspace")
 local java_debug = require("custom.java_debug")
 local runtime = require("services.runtime").setup({
   spawn = function()
@@ -41,7 +42,7 @@ vim.fn.writefile({}, mason_root .. "/packages/jdtls/plugins/org.eclipse.m2e.jdt_
 assert(fingerprint ~= java_debug.toolchain_fingerprint(mason_root),
   "jdtls workspace fingerprint should change with the Maven integration plugin")
 
-local launch = java_debug.launch_config({
+local launch = workspace.launch_config({
   key = "springboot::orders",
   name = "OrderApplication",
   metadata = {
@@ -57,20 +58,20 @@ assert_equal("order-service", launch.projectName, "service launch should target 
 assert_equal("/repo", launch.cwd, "jdtls root should be used to select the correct language-server client")
 assert_equal("internalConsole", launch.console, "service debug should default to the normal Services output renderer")
 
-local maven_build = { "mvn", "-q", "-DskipTests", "install", "-pl", "order-service", "-am" }
-assert_equal({ "mvn", "-Pdev", "-q", "-DskipTests", "install", "-pl", "order-service", "-am" },
-  java_debug.debug_build_command({ metadata = { debug_build_cmd = maven_build } }, "dev"),
+local maven_build = { "mvn", "-pl", "order-service", "-am", "compile" }
+assert_equal({ "mvn", "-Pdev", "-pl", "order-service", "-am", "compile" },
+  workspace.build_command({ metadata = { build_cmd = maven_build } }, "dev"),
   "direct debug should apply the selected Maven profile to its build preparation")
-assert_equal({ "mvn", "-q", "-DskipTests", "install", "-pl", "order-service", "-am" }, maven_build,
+assert_equal({ "mvn", "-pl", "order-service", "-am", "compile" }, maven_build,
   "debug build command generation should not mutate template metadata")
-assert_equal({ "./gradlew", ":order-service:classes" }, java_debug.debug_build_command({
-  metadata = { debug_build_cmd = { "./gradlew", ":order-service:classes" } },
+assert_equal({ "./gradlew", ":order-service:classes" }, workspace.build_command({
+  metadata = { build_cmd = { "./gradlew", ":order-service:classes" } },
 }, "dev"), "Gradle debug preparation should not receive Maven profile arguments")
 
 local prepared_ok, prepared_err, prepared_command, prepared_opts
-java_debug.prepare_build({
+workspace.prepare_build({
   name = "OrderApplication",
-  metadata = { project_root = "/repo", debug_build_cmd = maven_build },
+  metadata = { project_root = "/repo", build_cmd = maven_build },
 }, "dev", function(ok, err)
   prepared_ok, prepared_err = ok, err
 end, function(command, opts, callback)
@@ -81,16 +82,16 @@ end)
 assert(vim.wait(100, function() return prepared_ok ~= nil end), "debug build callback should be scheduled")
 assert_equal(true, prepared_ok, "successful build preparation should continue the Debug launch")
 assert_equal(nil, prepared_err, "successful build preparation should not return an error")
-assert_equal({ "mvn", "-Pdev", "-q", "-DskipTests", "install", "-pl", "order-service", "-am" },
+assert_equal({ "mvn", "-Pdev", "-pl", "order-service", "-am", "compile" },
   prepared_command, "build preparation should execute the resolved command")
 assert_equal("/repo", prepared_opts.cwd, "build preparation should run from the project root")
 assert_equal(vim.uv.os_uname().sysname ~= "Windows_NT", prepared_opts.detach,
   "debug build preparation should create a process group on POSIX")
 
 local failed_ok, failed_err
-java_debug.prepare_build({
+workspace.prepare_build({
   name = "OrderApplication",
-  metadata = { project_root = "/repo", debug_build_cmd = maven_build },
+  metadata = { project_root = "/repo", build_cmd = maven_build },
 }, nil, function(ok, err)
   failed_ok, failed_err = ok, err
 end, function(_, _, callback)
@@ -102,11 +103,11 @@ assert_equal(false, failed_ok, "failed build preparation should stop the Debug l
 assert_equal("dependency build failed", failed_err, "build failure should retain actionable stderr")
 
 if vim.uv.os_uname().sysname ~= "Windows_NT" then
-  local build_tree = java_debug.prepare_build({
+  local build_tree = workspace.prepare_build({
     name = "BuildTree",
     metadata = {
       project_root = temp_dir,
-      debug_build_cmd = { "sh", "-c", "sleep 30 & wait" },
+      build_cmd = { "sh", "-c", "sleep 30 & wait" },
     },
   }, nil, function() end)
   local build_pid = assert(build_tree and build_tree.pid, "default debug build runner should expose its process pid")
@@ -127,7 +128,7 @@ end
 
 local enriched, enrich_err
 local command_order = {}
-java_debug.enrich_launch_config({
+workspace.enrich_launch_config({
   name = "OrderApplication",
   metadata = {
     project_root = "/repo",

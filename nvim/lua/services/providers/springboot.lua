@@ -1,4 +1,5 @@
 local M = {}
+local workspace = require("services.java_workspace")
 local log_highlighter = require("services.log_highlighters.springboot")
 
 local function find_project_root(start_dir)
@@ -134,12 +135,6 @@ function M.prepare(definition, profile, override)
   local command = vim.deepcopy(definition.cmd)
   override = override or {}
 
-  local executable = vim.fs.basename(tostring(command[1] or ""))
-  if profile and profile ~= "" and (executable == "mvn" or executable == "mvnw" or executable == "mvn.cmd") then
-    table.insert(command, 2, "-P" .. profile)
-  elseif profile and profile ~= "" and executable == "bash" and command[2] == "-c" and type(command[3]) == "string" then
-    command[3] = command[3]:gsub("mvn%s+", "mvn -P" .. profile .. " ", 2)
-  end
   local properties = {}
   local vm_args = override.vmArgs
   if type(override.springProfile) == "string" and override.springProfile ~= "" then
@@ -154,11 +149,7 @@ function M.prepare(definition, profile, override)
     table.insert(properties, "-Dspring-boot.run.arguments=" .. override.programArgs)
   end
   for _, property in ipairs(properties) do
-    if executable == "bash" and command[2] == "-c" and type(command[3]) == "string" then
-      command[3] = command[3] .. " " .. vim.fn.shellescape(property)
-    else
-      table.insert(command, property)
-    end
+    table.insert(command, property)
   end
   return command
 end
@@ -198,30 +189,21 @@ function M.discover(opts)
     local module_root = find_module_root(entry.dir, root)
     local is_multi_module = module_root ~= root
     local module = is_multi_module and module_root:sub(#root + 2) or nil
-    local command, debug_build_cmd
-
-    if use_maven and is_multi_module then
-      local relative = module_root:sub(#root + 2)
-      command = {
-        "bash",
-        "-c",
-        string.format("mvn -Dstyle.color=always install -pl %s -am -Dmaven.test.skip=true -q && mvn -Dstyle.color=always spring-boot:run -pl %s -Dspring-boot.run.mainClass=%s",
-          relative, relative, entry.fqn),
-      }
-      debug_build_cmd = { "mvn", "-q", "-DskipTests", "install", "-pl", relative, "-am" }
-    elseif use_maven then
-      command = { "mvn", "-Dstyle.color=always", "spring-boot:run", "-Dspring-boot.run.mainClass=" .. entry.fqn }
-      debug_build_cmd = { "mvn", "-q", "-DskipTests", "compile" }
+    local command, build_cmd
+    if use_maven then
+      build_cmd = { "mvn" }
+      if module then vim.list_extend(build_cmd, { "-pl", module, "-am" }) end
+      table.insert(build_cmd, "compile")
     elseif use_gradle and is_multi_module then
       local relative = module_root:sub(#root + 2):gsub("/", ":")
       command = { gradlew, "--console=rich", ":" .. relative .. ":bootRun", "--mainClass=" .. entry.fqn }
-      debug_build_cmd = { gradlew, ":" .. relative .. ":classes" }
+      build_cmd = { gradlew, ":" .. relative .. ":classes" }
     elseif use_gradle then
       command = { gradlew, "--console=rich", "bootRun", "--mainClass=" .. entry.fqn }
-      debug_build_cmd = { gradlew, "classes" }
+      build_cmd = { gradlew, "classes" }
     end
 
-    if command then
+    if build_cmd then
       local task_key = module_root .. "::" .. entry.fqn
       table.insert(definitions, {
         key = "springboot::" .. task_key,
@@ -232,7 +214,8 @@ function M.discover(opts)
         env = { SPRING_OUTPUT_ANSI_ENABLED = "ALWAYS" },
         restart = { auto = false, delay = 3, max_attempts = 3 },
         color_policy = "always",
-        prepare = M.prepare,
+        prepare = use_gradle and not use_maven and M.prepare or nil,
+        prepare_launch = use_maven and workspace.prepare_run or nil,
         parse_line = M.parse_line,
         highlight_line = log_highlighter.highlight_line,
         metadata = {
@@ -246,7 +229,7 @@ function M.discover(opts)
           main_class = entry.fqn,
           source = entry.path,
           task_key = task_key,
-          debug_build_cmd = debug_build_cmd,
+          build_cmd = build_cmd,
         },
       })
     end

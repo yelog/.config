@@ -111,6 +111,14 @@ return {
         handlers = {
           ["workspace/codeLens/refresh"] = codelens_eol.on_refresh,
         },
+        on_init = function(client)
+          -- nvim-jdtls installs its own status handler before the client starts.
+          local previous = client.handlers["language/status"]
+          client.handlers["language/status"] = function(err, status, ctx, ...)
+            if status and status.type == "ServiceReady" then client._services_workspace_ready = true end
+            return previous(err, status, ctx, ...)
+          end
+        end,
         on_attach = on_attach,
         exit_timeout = 10000,
         cmd_env = launcher_home and { JAVA_HOME = launcher_home } or nil,
@@ -229,8 +237,10 @@ return {
         config.cmd = get_jdtls_cmd(workspace_dir)
         config.root_dir = root_dir
         config.init_options.settings = vim.deepcopy(config.settings)
-        jdtls.start_or_attach(config, { dap = { hotcodereplace = "auto" } }, { bufnr = bufnr })
+        return jdtls.start_or_attach(config, { dap = { hotcodereplace = "auto" } }, { bufnr = bufnr })
       end
+
+      require("services.java_workspace").attach = start_or_attach
 
       vim.api.nvim_create_autocmd("FileType", {
         group = vim.api.nvim_create_augroup("nvim_jdtls", { clear = true }),

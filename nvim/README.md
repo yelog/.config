@@ -117,7 +117,7 @@ keyboard focus moves into the log. The log header repeats its name and status/re
 name over secondary details. Reopening the panel restores the previous service; the first opening
 displays the first available service.
 
-If the service is already running through Overseer, the debug action stops it and waits for process completion before launching DAP. Pressing `s` on a debugging service terminates DAP first and then starts the normal Maven service task.
+The debug action stops an existing Run before launching DAP. Press `r` on a debugging service to start it in Run mode.
 
 ## Project-specific options
 
@@ -156,8 +156,7 @@ Open a `pom.xml` or a source file in the Maven project, then use:
 
 The Maven mappings resolve the project root from the active buffer before opening the upstream UI. `<leader>op` runs
 `mvn help:all-profiles` for the current Maven project and stores selections in
-`stdpath("state")/maven/profiles.json`. The selection is independent from the Services panel's Spring profile and
-does not modify `pom.xml` or Maven settings. It adds `-P=<profiles>` to Lifecycle, plugin-goal, and custom-command
+`stdpath("state")/maven/profiles.json`. The Services panel uses the primary Maven profile for its build. A service can select a separate Spring runtime profile in `.nvim/services.json`. It adds `-P=<profiles>` to Lifecycle, plugin-goal, and custom-command
 actions launched from the Maven project tree. The upstream `:MavenExec` and dependency metadata loaders do not use
 these default arguments, so include `-P=<profiles>` manually in those commands when needed.
 

@@ -1,4 +1,10 @@
-local M = {}
+local workspace = require("services.java_workspace")
+local M = {
+  launch_config = workspace.launch_config,
+  debug_build_command = workspace.build_command,
+  prepare_build = workspace.prepare_build,
+  enrich_launch_config = workspace.enrich_launch_config,
+}
 
 local active_service_key
 local active_session
@@ -74,30 +80,6 @@ function M.toolchain_fingerprint(mason_root, extra_bundles)
   return vim.fn.sha256(table.concat(identities, "\n")):sub(1, 12)
 end
 
-function M.launch_config(service)
-  local metadata = service.metadata or {}
-  return {
-    type = "java",
-    request = "launch",
-    name = "Debug " .. (service.name or vim.fs.basename(metadata.main_class or "Java")),
-    mainClass = metadata.main_class,
-    projectName = metadata.project_name,
-    cwd = metadata.project_root,
-    console = "internalConsole",
-  }
-end
-
-function M.debug_build_command(service, profile)
-  local command = vim.deepcopy((service.metadata or {}).debug_build_cmd)
-  if type(command) ~= "table" or not command[1] then return nil end
-
-  local executable = vim.fs.basename(tostring(command[1]))
-  if profile and profile ~= "" and (executable == "mvn" or executable == "mvnw" or executable == "mvn.cmd") then
-    table.insert(command, 2, "-P" .. profile)
-  end
-  return command
-end
-
 function M.ensure_output_buffer(service_or_key)
   local key = service_key(service_or_key)
   return key and runtime():ensure_output(key) or nil
@@ -125,93 +107,8 @@ local function signal_process_group(group_id, signal)
   return ok and result == 0
 end
 
-local function default_build_runner(command, opts, done)
-  local system = vim.system(command, opts, done)
-  if not opts.detach then return system end
-
-  return {
-    pid = system.pid,
-    group_id = system.pid,
-    system = system,
-    kill = function(_, signal)
-      if signal_process_group(system.pid, signal) then return true end
-      return pcall(system.kill, system, signal)
-    end,
-  }
-end
-
-function M.prepare_build(service, profile, callback, runner)
-  local command = M.debug_build_command(service, profile)
-  if not command then
-    callback(true)
-    return
-  end
-
-  notify("preparing " .. service.name .. " for Debug")
-  runner = runner or default_build_runner
-  return runner(command, {
-    cwd = service.metadata.project_root,
-    text = true,
-    detach = supports_process_groups(),
-  }, function(result)
-    vim.schedule(function()
-      if result.code == 0 then
-        callback(true)
-        return
-      end
-
-      local detail = vim.trim(result.stderr or result.stdout or "")
-      if detail == "" then detail = "build exited with code " .. result.code end
-      callback(false, detail)
-    end)
-  end)
-end
-
-function M.enrich_launch_config(service, bufnr, callback, execute)
-  local config = M.launch_config(service)
-  local main_class = config.mainClass
-  local project_name = config.projectName
-  execute = execute or require("jdtls.util").execute_command
-
-  local function fail(err, fallback)
-    callback(nil, (err and (err.message or tostring(err))) or fallback)
-  end
-
-  execute({ command = "vscode.java.resolveJavaExecutable", arguments = { main_class, project_name } }, function(java_err, java_exec)
-    if java_err or not java_exec then
-      fail(java_err, "could not resolve Java executable for " .. main_class)
-      return
-    end
-    config.javaExec = java_exec
-
-    execute({ command = "vscode.java.resolveClasspath", arguments = { main_class, project_name } }, function(path_err, paths)
-      if path_err or not paths then
-        fail(path_err, "could not resolve classpath for " .. main_class)
-        return
-      end
-      config.modulePaths = paths[1] or {}
-      config.classPaths = paths[2] or {}
-
-      local preview_args = vim.json.encode({
-        className = main_class,
-        projectName = project_name,
-        inheritedOptions = true,
-        expectedOptions = { ["org.eclipse.jdt.core.compiler.problem.enablePreviewFeatures"] = "enabled" },
-      })
-      execute({ command = "vscode.java.checkProjectSettings", arguments = preview_args }, function(preview_err, preview)
-        if preview_err then
-          fail(preview_err, "could not resolve preview-feature settings for " .. main_class)
-          return
-        end
-        if preview then config.vmArgs = "--enable-preview" end
-        callback(config, nil)
-      end, bufnr)
-    end, bufnr)
-  end, bufnr)
-end
-
 function M.start_debug_adapter(bufnr, callback, execute)
-  execute = execute or require("jdtls.util").execute_command
+  execute = execute or workspace.execute
   execute({ command = "vscode.java.startDebugSession" }, function(err, port)
     if err or not port then
       callback(nil, (err and (err.message or tostring(err))) or "could not start Java debug adapter")
@@ -260,8 +157,7 @@ function M.resolve_config(base, root, main_class, profile)
   return resolved, nil
 end
 
-local function apply_service_override(config, service)
-  local override = require("services.launch_config").get((service.metadata or {}).project_root, service.key)
+local function apply_service_override(config, override)
   config.vmArgs = append_words(
     config.vmArgs,
     override.vmArgs,
@@ -576,95 +472,59 @@ function M.start(service_or_key)
   end
   M.cleanup_stale_terminals()
 
-  local bufnr = vim.fn.bufadd(source)
-  vim.fn.bufload(bufnr)
-  local clients = vim.lsp.get_clients({ name = "jdtls", bufnr = bufnr })
-  if #clients == 0 then
-    notify("jdtls is not attached to " .. source .. "; open the file and wait for project import", vim.log.levels.ERROR)
-    return
-  end
-
-  local commands = ((clients[1].server_capabilities.executeCommandProvider or {}).commands or {})
-  if not vim.tbl_contains(commands, "vscode.java.startDebugSession") then
-    notify("jdtls did not load Java Debug; run :MasonToolsInstall and :JdtRestart", vim.log.levels.ERROR)
-    return
-  end
-
+  local profile = require("services.state").get_profile(root)
+  if not runtime():begin_debug(service.key, profile) then return end
   local token = {}
   shutdown_in_progress = false
   launch_token = token
   active_service_key = service.key
-  runtime():reset_output(service.key)
   vim.defer_fn(function()
     if launch_token ~= token or active_service_key ~= service.key then return end
     notify("launch preparation timed out; check the build and jdtls import, then try again", vim.log.levels.ERROR)
     M.terminate(service.key)
   end, 120000)
 
-  local profile = require("services.state").get_profile(root)
-  local function launch()
-    M.enrich_launch_config(service, bufnr, function(config, enrich_err)
-      vim.schedule(function()
-        if launch_token ~= token or active_service_key ~= service.key then return end
-        if not config then
-          active_service_key = nil
-          launch_token = nil
-          notify(enrich_err, vim.log.levels.ERROR)
-          return
-        end
-        local resolved, config_err = M.resolve_config(config, root, main_class, profile)
-        if not resolved then
-          active_service_key = nil
-          launch_token = nil
-          notify(config_err, vim.log.levels.ERROR)
-          return
-        end
-        resolved = apply_service_override(resolved, service)
-        M.start_debug_adapter(bufnr, function(port, adapter_err)
-          vim.schedule(function()
-            if launch_token ~= token or active_service_key ~= service.key then return end
-            if not port then
-              active_service_key = nil
-              launch_token = nil
-              notify(adapter_err, vim.log.levels.ERROR)
-              return
-            end
-            resolved.type = "java_service"
-            resolved.__service_key = service.key
-            dap.adapters.java_service = { type = "server", host = "127.0.0.1", port = port }
-            pending_config = resolved
-            vim.api.nvim_buf_call(bufnr, function()
-              local ok_run, run_err = pcall(dap.run, resolved)
-              if not ok_run then
-                active_service_key = nil
-                launch_token = nil
-                pending_config = nil
-                notify(tostring(run_err), vim.log.levels.ERROR)
-              end
-            end)
-          end)
-        end)
-      end)
-    end)
+  local override = require("services.launch_config").get(root, service.key)
+  local build_profile = type(override.mavenProfile) == "string" and override.mavenProfile ~= "" and override.mavenProfile or profile
+  local function active()
+    return launch_token == token and active_service_key == service.key
   end
-
+  local function failed(err)
+    active_service_key, launch_token, pending_config = nil, nil, nil
+    set_debugging(service.key, false)
+    runtime():append_output(service.key, "stderr", "[debug error] " .. tostring(err) .. "\n")
+    notify(tostring(err), vim.log.levels.ERROR)
+  end
   local build_process
-  build_process = M.prepare_build(service, profile, function(ok, build_err)
-    if active_build_process == build_process then
+  local function track(process)
+    build_process, active_build_process = process, process
+    active_build_group_id = process.group_id
+  end
+  local function launch(config, err, bufnr)
+    if build_process and active_build_process == build_process then
       active_build_process = nil
       if not shutdown_in_progress then active_build_group_id = nil end
     end
-    if launch_token ~= token or active_service_key ~= service.key then return end
-    if not ok then
-      active_service_key = nil
-      launch_token = nil
-      notify("build preparation failed: " .. build_err, vim.log.levels.ERROR)
-      return
-    end
-    launch()
-  end)
-  active_build_process = build_process
-  active_build_group_id = build_process and build_process.group_id or nil
+    if not active() then return end
+    if not config then return failed(err) end
+    local resolved, config_err = M.resolve_config(config, root, main_class, profile)
+    if not resolved then return failed(config_err) end
+    resolved = apply_service_override(resolved, override)
+    M.start_debug_adapter(bufnr, function(port, adapter_err)
+      if not active() then return end
+      if not port then return failed(adapter_err) end
+      resolved.type = "java_service"
+      resolved.__service_key = service.key
+      dap.adapters.java_service = { type = "server", host = "127.0.0.1", port = port }
+      pending_config = resolved
+      vim.api.nvim_buf_call(bufnr, function()
+        local ok, run_err = pcall(dap.run, resolved)
+        if not ok then failed(run_err) end
+      end)
+    end)
+  end
+  local ok, err = pcall(workspace.prepare, service, build_profile, override, { active = active, track = track }, launch)
+  if not ok then failed(err) end
 end
 
 return M
