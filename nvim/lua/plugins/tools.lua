@@ -4,7 +4,7 @@ return {
   {
     "keaising/im-select.nvim",
     config = function()
-      local default_im = "com.apple.keylayout.ABC"
+      local default_im = "com.figurich.inputmethod.UnimeType.universal"
 
       require("im_select").setup({
         default_im_select = default_im,
