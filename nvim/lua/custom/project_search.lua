@@ -3,6 +3,14 @@ local picker_git = require("custom.picker_git")
 
 local states = {}
 local nbsp = "\194\160"
+local toolbar_prefix = "Find in Files"
+local toolbar_mask_limit = 36
+local toolbar_items = {
+  { action = "project_search_regex", key = "regex", label = ".* Regex", compact = ".*" },
+  { action = "project_search_case", key = "case_sensitive", label = "Aa Case", compact = "Aa" },
+  { action = "project_search_word", key = "whole_word", label = "W Word", compact = "W" },
+  { action = "project_search_mask", key = "masks", label = "Mask", compact = "Mask" },
+}
 local config_root = vim.fs.dirname(vim.fs.dirname(vim.fs.dirname(debug.getinfo(1, "S").source:gsub("^@", ""))))
 
 local function project_key(cwd)
@@ -46,6 +54,13 @@ function M.build_args(state, base)
   return args
 end
 
+function M.preserve_search(picker, filter)
+  local raw = picker.input and picker.input.filter and picker.input.filter.search
+  if type(raw) == "string" then
+    filter.search = raw
+  end
+end
+
 function M.result_summary(items)
   local files = {}
   for _, item in ipairs(items or {}) do
@@ -78,20 +93,266 @@ local function option_chip(label, enabled)
   }
 end
 
+local function display_width(text)
+  return vim.fn.strdisplaywidth(text or "")
+end
+
+local function truncate_display(text, width)
+  if width <= 0 then
+    return ""
+  end
+  if display_width(text) <= width then
+    return text
+  end
+  if width == 1 then
+    return "…"
+  end
+  local prefix = ""
+  for _, char in ipairs(vim.fn.split(text, "\\zs")) do
+    local candidate = prefix .. char
+    if display_width(candidate) > width - 1 then
+      break
+    end
+    prefix = candidate
+  end
+  return prefix .. "…"
+end
+
+local function toolbar_enabled(state, key)
+  if key == "masks" then
+    return #state.masks > 0
+  end
+  return state[key] == true
+end
+
+local function toolbar_labels(compact, mask_label)
+  local labels = {}
+  for index, item in ipairs(toolbar_items) do
+    if item.key == "masks" then
+      labels[index] = mask_label
+    else
+      labels[index] = compact and item.compact or item.label
+    end
+  end
+  return labels
+end
+
+local function build_toolbar(state, prefix, labels)
+  local chunks = {}
+  local items = {}
+  if prefix then
+    chunks[#chunks + 1] = { toolbar_prefix, "FloatTitle" }
+  end
+  for index, item in ipairs(toolbar_items) do
+    local chip = option_chip(labels[index], toolbar_enabled(state, item.key))
+    chunks[#chunks + 1] = chip
+    items[#items + 1] = { action = item.action, text = chip[1] }
+  end
+  local width = 2
+  for _, chunk in ipairs(chunks) do
+    width = width + display_width(chunk[1])
+  end
+  return {
+    chunks = chunks,
+    items = items,
+    has_prefix = prefix,
+    width = width,
+  }
+end
+
+function M.toolbar_layout(state, width)
+  width = width or math.huge
+  local mask = #state.masks == 0 and "All files" or table.concat(state.masks, ", ")
+  mask = mask:gsub("%s+", " ")
+  local mask_text = truncate_display(mask, toolbar_mask_limit)
+  local layout = build_toolbar(state, true, toolbar_labels(false, "Mask: " .. mask_text))
+  if layout.width <= width then
+    layout.fits = true
+    return layout
+  end
+
+  local mask_chip_width = display_width(option_chip("Mask: " .. mask_text, true)[1])
+  local mask_base_width = display_width(option_chip("Mask: ", true)[1])
+  local available = width - (layout.width - mask_chip_width) - mask_base_width
+  local fitted
+  if available > 0 and display_width(mask) <= available then
+    fitted = mask
+  elseif available >= 4 then
+    fitted = truncate_display(mask, available)
+  end
+  if fitted then
+    local candidate = build_toolbar(state, true, toolbar_labels(false, "Mask: " .. fitted))
+    if candidate.width <= width then
+      candidate.fits = true
+      return candidate
+    end
+  end
+
+  local candidates = {
+    build_toolbar(state, true, toolbar_labels(false, "Mask")),
+    build_toolbar(state, true, toolbar_labels(true, "Mask")),
+    build_toolbar(state, false, toolbar_labels(true, "Mask")),
+  }
+  for _, candidate in ipairs(candidates) do
+    if candidate.width <= width then
+      candidate.fits = true
+      return candidate
+    end
+  end
+  layout = candidates[#candidates]
+  layout.fits = false
+  return layout
+end
+
+function M.toolbar_regions(title, width, layout)
+  if type(title) ~= "table" or type(layout) ~= "table" then
+    return {}
+  end
+  width = tonumber(width)
+  if not width or width <= 0 then
+    return {}
+  end
+  local positions = {}
+  local total = 0
+  for index, chunk in ipairs(title) do
+    local text = type(chunk) == "table" and chunk[1] or chunk
+    local chunk_width = type(text) == "string" and display_width(text) or 0
+    positions[index] = { text = text, width = chunk_width }
+    total = total + chunk_width
+  end
+  if total <= 0 or total > width then
+    return {}
+  end
+  local col = math.floor((width - total) / 2) + 1
+  for _, position in ipairs(positions) do
+    position.start_col = col
+    col = col + position.width
+  end
+  local items = layout.items or {}
+  local actions = {}
+  for _, item in ipairs(items) do
+    actions[item.text] = item.action
+  end
+  local regions = {}
+  for _, position in ipairs(positions) do
+    local action = actions[position.text]
+    if action and position.width > 0 then
+      regions[#regions + 1] = {
+        action = action,
+        text = position.text,
+        start_col = position.start_col,
+        end_col = position.start_col + position.width - 1,
+      }
+    end
+  end
+  local matched = #regions == #items
+  if matched then
+    for index, item in ipairs(items) do
+      if regions[index].action ~= item.action then
+        matched = false
+        break
+      end
+    end
+  end
+  if matched then
+    return regions
+  end
+  local anchor
+  for index, position in ipairs(positions) do
+    if items[1] and position.text == items[1].text then
+      anchor = index
+      break
+    end
+  end
+  if not anchor then
+    anchor = layout.has_prefix and 3 or 2
+    if positions[1] and positions[1].text ~= " " then
+      anchor = anchor - 1
+    end
+  end
+  regions = {}
+  for index, item in ipairs(items) do
+    local position = positions[anchor + index - 1]
+    if not position or position.width <= 0 then
+      return {}
+    end
+    regions[#regions + 1] = {
+      action = item.action,
+      text = position.text,
+      start_col = position.start_col,
+      end_col = position.start_col + position.width - 1,
+    }
+  end
+  return regions
+end
+
+function M.toolbar_hit(picker, mouse)
+  if not picker or picker.closed or type(mouse) ~= "table" then
+    return nil
+  end
+  local input = picker.input
+  local input_win = input and input.win
+  local winid = type(input_win) == "table" and input_win.win or input_win
+  if type(winid) ~= "number" or mouse.winid ~= winid or mouse.winrow ~= 1 then
+    return nil
+  end
+  if not vim.api.nvim_win_is_valid(winid) then
+    return nil
+  end
+  local layout = picker._project_search_toolbar
+  if not layout then
+    return nil
+  end
+  local wincol = tonumber(mouse.wincol)
+  if not wincol then
+    return nil
+  end
+  local config = vim.api.nvim_win_get_config(winid)
+  if config.title_pos ~= "center" or type(config.title) ~= "table" then
+    return nil
+  end
+  local regions = M.toolbar_regions(config.title, vim.api.nvim_win_get_width(winid), layout)
+  for _, region in ipairs(regions) do
+    if wincol >= region.start_col and wincol <= region.end_col then
+      return region.action
+    end
+  end
+end
+
+function M.handle_mouse(picker, key, mouse)
+  local action = M.toolbar_hit(picker, mouse)
+  if not action then
+    return key
+  end
+  if key ~= "<LeftMouse>" then
+    return ""
+  end
+  vim.schedule(function()
+    if not picker.closed then
+      picker:action(action)
+    end
+  end)
+  return ""
+end
+
+local function input_width(picker)
+  local input = picker.input
+  local win = input and input.win
+  local winid = type(win) == "table" and win.win or win
+  if type(winid) == "number" and vim.api.nvim_win_is_valid(winid) then
+    return vim.api.nvim_win_get_width(winid)
+  end
+  return math.huge
+end
+
 function M.update_toolbar(picker)
   local state = picker.opts._project_search_state
   if not state then
     return
   end
-  local mask = #state.masks == 0 and "All files" or table.concat(state.masks, ", ")
-  mask = Snacks.picker.util.truncate(mask, 36)
-  set_title(picker, "input", {
-    { "Find in Files", "FloatTitle" },
-    option_chip(".* Regex", state.regex),
-    option_chip("Aa Case", state.case_sensitive),
-    option_chip("W Word", state.whole_word),
-    option_chip("Mask: " .. mask, #state.masks > 0),
-  })
+  local layout = M.toolbar_layout(state, input_width(picker))
+  picker._project_search_toolbar = layout
+  set_title(picker, "input", layout.chunks)
   picker:update_titles()
 end
 
@@ -146,6 +407,15 @@ local function configure(opts)
   opts.whole_word = state.whole_word
   opts.glob = vim.deepcopy(state.masks)
   opts.matcher = vim.tbl_deep_extend("force", opts.matcher or {}, { ignorecase = true, smartcase = false })
+  local filter = vim.tbl_extend("force", {}, opts.filter or {})
+  local transform = filter.transform
+  filter.transform = function(picker, current)
+    M.preserve_search(picker, current)
+    if transform then
+      return transform(picker, current)
+    end
+  end
+  opts.filter = filter
   return opts
 end
 
@@ -184,6 +454,42 @@ end
 local function on_show(picker)
   M.update_toolbar(picker)
   M.update_results(picker, picker:is_active())
+  local input = picker.input
+  local input_win = input and input.win
+  local buf = type(input_win) == "table" and input_win.buf
+  if type(buf) == "number" and vim.api.nvim_buf_is_valid(buf) and not picker._project_search_mouse then
+    picker._project_search_mouse = true
+    for _, key in ipairs({ "<LeftMouse>", "<2-LeftMouse>", "<3-LeftMouse>", "<4-LeftMouse>" }) do
+      vim.keymap.set({ "i", "n" }, key, function()
+        return M.handle_mouse(picker, key, vim.fn.getmousepos())
+      end, {
+        buffer = buf,
+        expr = true,
+        silent = true,
+        nowait = true,
+        desc = key == "<LeftMouse>" and "Project search toolbar click"
+          or "Project search toolbar multi click",
+      })
+    end
+  end
+  if type(input_win) == "table" and type(input_win.on) == "function" and not picker._project_search_resize then
+    picker._project_search_resize = true
+    local scheduled = false
+    local function refresh()
+      if scheduled then
+        return
+      end
+      scheduled = true
+      vim.schedule(function()
+        scheduled = false
+        if not picker.closed and picker.shown then
+          M.update_toolbar(picker)
+        end
+      end)
+    end
+    input_win:on("WinResized", refresh)
+    input_win:on("VimResized", refresh)
+  end
   if picker._project_search_attached then
     return
   end

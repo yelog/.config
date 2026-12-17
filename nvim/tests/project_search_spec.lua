@@ -54,6 +54,146 @@ assert_equal("3 matches in 2 files", search.result_summary({
   { file = "b.lua" },
 }), "matches should count rows and files should be unique")
 
+local nbsp = "\194\160"
+
+local function rendered_title(layout)
+  local title = { { " ", "FloatTitle" } }
+  for _, chunk in ipairs(layout.chunks) do
+    title[#title + 1] = chunk
+  end
+  title[#title + 1] = { " ", "FloatTitle" }
+  return title
+end
+
+local function region_action(regions, col)
+  for _, region in ipairs(regions) do
+    if col >= region.start_col and col <= region.end_col then
+      return region.action
+    end
+  end
+end
+
+local toolbar_state = search.state("/project/toolbar")
+local full = search.toolbar_layout(toolbar_state, 80)
+assert_equal(true, full.fits, "the full toolbar should fit a normal window")
+assert_equal(true, full.has_prefix, "the full toolbar should keep its title")
+assert_equal(63, full.width, "the full toolbar should include Snacks outer padding")
+assert_equal("Find in Files", full.chunks[1][1], "the full toolbar should show its title")
+assert_equal(nbsp .. "[.* Regex]", full.chunks[2][1], "regex should use the full label")
+assert_equal("SnacksPickerComment", full.chunks[2][2], "disabled options should use the comment color")
+assert_equal(nbsp .. "[Aa Case]", full.chunks[3][1], "case should use the full label")
+assert_equal(nbsp .. "[W Word]", full.chunks[4][1], "word should use the full label")
+assert_equal(nbsp .. "[Mask: All files]", full.chunks[5][1], "mask should show the default value")
+
+toolbar_state.regex = true
+toolbar_state.case_sensitive = true
+toolbar_state.whole_word = true
+toolbar_state.masks = { "*.java", "*.xml" }
+local enabled = search.toolbar_layout(toolbar_state, 100)
+assert_equal("SnacksPickerSpecial", enabled.chunks[2][2], "enabled options should use the special color")
+assert_equal("SnacksPickerSpecial", enabled.chunks[3][2], "enabled case should use the special color")
+assert_equal("SnacksPickerSpecial", enabled.chunks[4][2], "enabled word should use the special color")
+assert_equal(nbsp .. "[Mask: *.java, *.xml]", enabled.chunks[5][1], "mask should list active patterns")
+assert_equal("SnacksPickerSpecial", enabled.chunks[5][2], "active mask should use the special color")
+assert_equal(true, search.toolbar_layout(toolbar_state, enabled.width).fits,
+  "the full toolbar should fit its exact width")
+
+local fitted = search.toolbar_layout(toolbar_state, 60)
+assert_equal(true, fitted.fits, "a medium toolbar should fit by truncating the mask")
+assert_equal(60, fitted.width, "the truncated mask should use all available width")
+assert_equal(nbsp .. "[Mask: *.jav…]", fitted.chunks[5][1], "the mask should truncate to the remaining display width")
+
+local short_mask = search.toolbar_layout(toolbar_state, 57)
+assert_equal(true, short_mask.fits, "a short toolbar should still fit")
+assert_equal(52, short_mask.width, "the short toolbar should drop the mask value")
+assert_equal(true, short_mask.has_prefix, "the short toolbar should keep its title")
+assert_equal(nbsp .. "[Mask]", short_mask.chunks[5][1], "the short toolbar should keep the mask control")
+
+local compact = search.toolbar_layout(toolbar_state, 51)
+assert_equal(true, compact.fits, "the compact toolbar should fit a narrow window")
+assert_equal(36, compact.width, "the compact toolbar should use compact labels")
+assert_equal(true, compact.has_prefix, "the compact toolbar should keep its title when it fits")
+assert_equal(nbsp .. "[.*]", compact.chunks[2][1], "compact regex should use its short label")
+assert_equal(nbsp .. "[Aa]", compact.chunks[3][1], "compact case should use its short label")
+assert_equal(nbsp .. "[W]", compact.chunks[4][1], "compact word should use its short label")
+assert_equal(nbsp .. "[Mask]", compact.chunks[5][1], "compact mask should stay readable")
+
+local minimal = search.toolbar_layout(toolbar_state, 35)
+assert_equal(true, minimal.fits, "the minimal toolbar should fit a very narrow window")
+assert_equal(23, minimal.width, "the minimal toolbar should omit the title")
+assert_equal(false, minimal.has_prefix, "the minimal toolbar should drop the title first")
+
+local too_narrow = search.toolbar_layout(toolbar_state, 20)
+assert_equal(false, too_narrow.fits, "an unusably narrow window should disable toolbar clicks")
+assert_equal(23, too_narrow.width, "the minimal toolbar should be the last layout candidate")
+
+local cjk_state = search.state("/project/toolbar-cjk")
+cjk_state.masks = { "中文*.java" }
+local cjk = search.toolbar_layout(cjk_state, 59)
+assert_equal(true, cjk.fits, "a wide-character mask should fit by display width")
+assert_equal(59, cjk.width, "wide characters should count as two display cells")
+assert_equal(nbsp .. "[Mask: 中文…]", cjk.chunks[5][1], "wide-character masks should truncate by display width")
+
+local capped_state = search.state("/project/toolbar-cap")
+capped_state.masks = { string.rep("x", 50) }
+local capped = search.toolbar_layout(capped_state, 200)
+assert_equal(36, vim.fn.strdisplaywidth(capped.chunks[5][1]) - 9, "long masks should stay capped at 36 display cells")
+
+local full_title = rendered_title(full)
+local full_regions = search.toolbar_regions(full_title, 80, full)
+assert_equal(4, #full_regions, "the full toolbar should expose four clickable regions")
+assert_equal({
+  { action = "project_search_regex", text = nbsp .. "[.* Regex]", start_col = 23, end_col = 33 },
+  { action = "project_search_case", text = nbsp .. "[Aa Case]", start_col = 34, end_col = 43 },
+  { action = "project_search_word", text = nbsp .. "[W Word]", start_col = 44, end_col = 52 },
+  { action = "project_search_mask", text = nbsp .. "[Mask: All files]", start_col = 53, end_col = 70 },
+}, full_regions, "centered toolbar regions should match the rendered display columns")
+assert_equal(nil, region_action(full_regions, 0), "columns outside the window should not hit")
+assert_equal(nil, region_action(full_regions, 22), "the title text should not be clickable")
+assert_equal("project_search_regex", region_action(full_regions, 23), "the first chip should be clickable")
+assert_equal("project_search_regex", region_action(full_regions, 33), "the last cell of a chip should be clickable")
+assert_equal("project_search_case", region_action(full_regions, 34), "the next chip should start immediately after")
+assert_equal("project_search_mask", region_action(full_regions, 70),
+  "the mask chip should be clickable to its final bracket")
+assert_equal(nil, region_action(full_regions, 71), "the outer padding should not hit")
+assert_equal(nil, region_action(full_regions, 81), "columns past the window should not hit")
+assert_equal({}, search.toolbar_regions(full_title, 62, full), "a clipped title should disable click mapping")
+
+local replaced_title = vim.deepcopy(full_title)
+replaced_title[6][1] = nbsp .. "[Mask: Find in Files]"
+local replaced_regions = search.toolbar_regions(replaced_title, 80, full)
+assert_equal(4, #replaced_regions, "a transformed mask label should still expose four regions")
+assert_equal("project_search_mask", replaced_regions[4].action, "the mask fallback should keep the mask action")
+assert_equal(vim.fn.strdisplaywidth(replaced_regions[4].text),
+  replaced_regions[4].end_col - replaced_regions[4].start_col + 1,
+  "fallback regions should use the rendered mask width")
+
+local extra_title = vim.deepcopy(full_title)
+table.insert(extra_title, #extra_title, { " {flags}", "FloatTitle" })
+assert_equal(4, #search.toolbar_regions(extra_title, 80, full),
+  "extra Snacks title chunks should not break item matching")
+
+local odd_regions = search.toolbar_regions(full_title, 64, full)
+assert_equal(15, odd_regions[1].start_col, "odd centering should put the extra cell on the right")
+
+local cjk_regions = search.toolbar_regions(rendered_title(cjk), 59, cjk)
+assert_equal(45, cjk_regions[4].start_col, "wide-character regions should start at their display column")
+assert_equal(58, cjk_regions[4].end_col, "wide-character regions should end before the outer padding")
+
+local fake_picker = {
+  closed = false,
+  input = { win = { win = 42 } },
+  _project_search_toolbar = full,
+}
+assert_equal(nil, search.toolbar_hit(fake_picker, { winid = 41, winrow = 1, wincol = 23 }),
+  "clicks in another window should be ignored")
+assert_equal(nil, search.toolbar_hit(fake_picker, { winid = 42, winrow = 2, wincol = 23 }),
+  "clicks in the input text row should not trigger toolbar actions")
+assert_equal("<LeftMouse>", search.handle_mouse(fake_picker, "<LeftMouse>",
+  { winid = 42, winrow = 2, wincol = 23 }), "non-toolbar mouse events should pass through unchanged")
+assert_equal("<2-LeftMouse>", search.handle_mouse(fake_picker, "<2-LeftMouse>",
+  { winid = 41, winrow = 1, wincol = 23 }), "double clicks outside the toolbar should pass through unchanged")
+
 local preview_reads = 0
 _G.Snacks = {
   util = { icon = function() return "I", "Special" end },
@@ -63,6 +203,38 @@ _G.Snacks = {
   },
 }
 local source = search.source()
+
+local trimmed = { search = "mail_job" }
+search.preserve_search({ input = { filter = { search = "mail_job " } } }, trimmed)
+assert_equal("mail_job ", trimmed.search, "raw trailing spaces should survive picker trimming")
+
+local chained_search
+local configured = source.config({
+  cwd = "/project/a",
+  filter = {
+    transform = function(_, filter)
+      chained_search = filter.search
+      return true
+    end,
+  },
+})
+local current = { search = "mail_job", opts = configured.filter }
+local refresh = configured.filter.transform({ input = { filter = { search = " mail_job " } } }, current)
+assert_equal(" mail_job ", current.search, "configured transform should restore the raw search before the finder runs")
+assert_equal(" mail_job ", chained_search, "an existing filter transform should still run and see the raw search")
+assert_equal(true, refresh, "an existing filter transform should keep its return value")
+
+local captured_search
+local previous_grep = package.loaded["snacks.picker.source.grep"]
+package.loaded["snacks.picker.source.grep"] = {
+  grep = function(_, ctx) captured_search = ctx.filter.search end,
+}
+source.finder({ _project_search_base_args = {}, case_sensitive = false, whole_word = false }, {
+  filter = { search = "mail_job " },
+})
+package.loaded["snacks.picker.source.grep"] = previous_grep
+assert_equal("mail_job ", captured_search, "the grep finder should receive the preserved raw search")
+
 local picker = {
   opts = { icons = { files = {} } },
   layout = { wins = { preview = { meta = {} } } },

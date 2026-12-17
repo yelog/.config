@@ -13,7 +13,9 @@ Files that already contain UTF-8 Chinese retain their format.
 Cmd+Shift+F (or `<leader>fs`) searches decoded `.properties` contents through a ripgrep preprocessor.
 The result list, preview, match highlights, and file jumps use the same decoded text and byte positions.
 Literal/regex, case, whole-word, and file-mask controls continue to work. Other file types use normal ripgrep
-search. The preprocessor uses the installed Neovim 0.12 executable and adds one small process per properties file.
+search. Literal searches keep leading and trailing spaces, so `mail_job ` only matches occurrences followed by a
+space. The toolbar controls can also be clicked with the mouse, and their labels compact automatically in narrow
+windows. The preprocessor uses the installed Neovim 0.12 executable and adds one small process per properties file.
 
 Project search reads saved disk contents, so save edits before searching across files. Standalone `rg`
 commands and other applications still see the original escaped text. To inspect a properties file's raw bytes
