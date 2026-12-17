@@ -403,18 +403,7 @@ map("n", "<leader>bo", function() Snacks.bufdelete.other() end, { desc = "Close 
 
 -- yazi
 map("n", "<D-e>", function()
-  local yazi_buf = nil
-  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
-    if vim.bo[buf].filetype == "yazi" then
-      yazi_buf = buf
-      break
-    end
-  end
-  if yazi_buf then
-    vim.api.nvim_buf_delete(yazi_buf, { force = true })
-  else
-    require("yazi").yazi()
-  end
+  require("custom.yazi_search").toggle()
 end, { desc = "Toggle Yazi" })
 map("t", "<D-e>", "<C-e>", { desc = "Quit Yazi" })
 map("n", "<leader>te", "<cmd>Neotree left toggle<cr>", { desc = "Toggle Neo-tree" })
