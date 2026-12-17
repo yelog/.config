@@ -358,10 +358,13 @@ end
 
 function M.update_results(picker, loading)
   local summary = loading and "Searching..." or M.result_summary(picker.list.items)
-  set_title(picker, "list", {
-    { "Results", "FloatTitle" },
-    { nbsp .. summary, "SnacksPickerTotals" },
-  })
+  local title = { { "Results", "FloatTitle" } }
+  local scope = picker.opts._project_search_scope
+  if scope then
+    title[#title + 1] = { nbsp .. "[" .. scope .. "]", "SnacksPickerSpecial" }
+  end
+  title[#title + 1] = { nbsp .. summary, "SnacksPickerTotals" }
+  set_title(picker, "list", title)
   picker:update_titles()
 end
 
@@ -402,6 +405,11 @@ local function configure(opts)
   local state = M.state(opts.cwd)
   opts._project_search_state = state
   opts._project_search_base_args = vim.deepcopy(opts.args or {})
+  if opts.dirs and #opts.dirs == 1 then
+    local path = opts.dirs[1]
+    local scope = Snacks.picker.util.truncpath(path, 48, { cwd = opts.cwd })
+    opts._project_search_scope = vim.fn.isdirectory(path) == 1 and scope .. "/" or scope
+  end
   opts.regex = state.regex
   opts.case_sensitive = state.case_sensitive
   opts.whole_word = state.whole_word

@@ -17,6 +17,12 @@ search. Literal searches keep leading and trailing spaces, so `mail_job ` only m
 space. The toolbar controls can also be clicked with the mouse, and their labels compact automatically in narrow
 windows. The preprocessor uses the installed Neovim 0.12 executable and adds one small process per properties file.
 
+In Neo-tree, Cmd+Shift+F or `<leader>fs` searches the file under the cursor or recursively searches the
+directory under the cursor, including collapsed subdirectories. The Results header shows the search path.
+Directory searches use the usual file masks and ignore rules. Choosing a single file takes precedence over
+the mask. Press Esc to return to Neo-tree or Enter to open a match in the editor. Starting a search in the
+editor still searches the project.
+
 Project search reads saved disk contents, so save edits before searching across files. Standalone `rg`
 commands and other applications still see the original escaped text. To inspect a properties file's raw bytes
 in Neovim, use `:edit! ++enc=utf-8` after saving any changes; reopen it normally to restore decoded editing.

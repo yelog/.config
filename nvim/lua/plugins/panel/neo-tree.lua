@@ -1,3 +1,21 @@
+local function search_node(state)
+  local node = state.tree and state.tree:get_node()
+  local path = node and node.path
+  local stat = type(path) == "string" and vim.startswith(path, "/") and vim.uv.fs_stat(path)
+  if not stat or stat.type ~= node.type or (node.type ~= "file" and node.type ~= "directory") then
+    vim.notify("Select an existing file or directory in Neo-tree to search", vim.log.levels.WARN)
+    return
+  end
+  if vim.fs.normalize(path) ~= vim.fs.normalize(path, { expand_env = false }) then
+    vim.notify("Search canceled because Snacks would expand an environment variable in the path", vim.log.levels.WARN)
+    return
+  end
+  require("custom.project_search").open({
+    dirs = { path },
+    win = { input = { keys = { ["<Esc>"] = { "cancel", mode = { "n", "i" } } } } },
+  })
+end
+
 return {
   "nvim-neo-tree/neo-tree.nvim",
   dependencies = {
@@ -86,6 +104,8 @@ return {
         },
       },
       commands = {
+        project_search = search_node,
+        project_search_visual = search_node,
         igit_history = function(state)
           local node = state.tree:get_node()
           if not node or not node.path or not vim.startswith(node.path, "/") then
@@ -114,6 +134,8 @@ return {
           nowait = true,
         },
         mappings = {
+          ["<D-S-F>"] = { "project_search", desc = "Search this file or directory" },
+          ["<leader>fs"] = { "project_search", desc = "Search this file or directory" },
           ["<D-S-H>"] = { "igit_history", desc = "IGit file or directory history" },
           ["<space>"] = {
             "toggle_node",
