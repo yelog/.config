@@ -372,7 +372,7 @@ vim.keymap.set('n', 'gu', function()
   if require('i18n').i18n_key_usages() then
     return
   end
-  require("fzf-lua").lsp_references()
+  require("fzf-lua").lsp_references({ includeDeclaration = false })
 end, { desc = 'i18n usages or LSP references' })
 
 map("n", "<leader>fk", function() require("fzf-lua").keymaps() end, { desc = "Search keymaps" })
