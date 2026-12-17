@@ -32,6 +32,7 @@ return {
     -- Keep the symlink so new TUI and LSP jobs follow lazydb-use without reloading.
     executable = vim.fs.joinpath(state, "lazydb", "launcher", "lazydb"),
     -- profile = "lssc-uat",
+    theme = { follow = false },
     window = { width = 0.92, height = 0.90, border = "rounded" },
     lsp = {
       enabled = true,
