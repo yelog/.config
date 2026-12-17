@@ -214,6 +214,43 @@ assert(
 )
 assert(header():find(orders.name, 1, true), "archived logs should keep their service identity")
 
+-- TokyoNight Night uses a bright tab background intended for dark text.
+vim.api.nvim_set_hl(0, "Normal", { fg = "#C0CAF5" })
+vim.api.nvim_set_hl(0, "TabLineSel", { bg = "#7AA2F7" })
+vim.api.nvim_set_hl(0, "PmenuSel", { bg = "#343A55", ctermbg = 60 })
+vim.api.nvim_set_hl(0, "TabLine", { fg = "#A9B1D6", bg = "#16161E" })
+vim.api.nvim_set_hl(0, "Comment", { fg = "#565F89", italic = true })
+vim.api.nvim_exec_autocmds("ColorScheme", { pattern = "services-identity-night", modeline = false })
+selection = vim.api.nvim_get_hl(0, { name = "ServicesSelected", link = false })
+assert_equal(0x343A55, selection.bg, "skip tab backgrounds that wash out Normal text")
+assert_equal(60, selection.ctermbg, "use the terminal color of the chosen background")
+assert_equal(nil, selection.fg, "preserve service status colors on the selected row")
+for _, group in ipairs({ "ServicesLogBar", "ServicesLogTitle", "ServicesLogMeta", "ServicesSelectionMarker" }) do
+  assert_equal(selection.bg, vim.api.nvim_get_hl(0, { name = group, link = false }).bg, group)
+end
+local stopped = vim.api.nvim_get_hl(0, { name = "ServicesStopped", link = false })
+assert_equal(0xA9B1D6, stopped.fg, "use a readable secondary foreground for stopped services")
+assert_equal(nil, stopped.bg, "secondary text should not cover the selection background")
+assert_equal(0x565F89, vim.api.nvim_get_hl(0, { name = "Comment", link = false }).fg, "keep code comments intact")
+orders.status = "STOPPED"
+controller:render(panel)
+assert(vim.wo[panel.output_win].winbar:find("%#ServicesStopped#", 1, true), "use the same status color in the log")
+
+-- TokyoNight Day needs the light fallback even with all candidate backgrounds defined.
+vim.o.background = "light"
+vim.api.nvim_set_hl(0, "Normal", { fg = "#3760BF" })
+vim.api.nvim_set_hl(0, "TabLineSel", { bg = "#2E7DE9" })
+vim.api.nvim_set_hl(0, "PmenuSel", { bg = "#B3B8D1" })
+vim.api.nvim_set_hl(0, "CursorLine", { bg = "#C4C8DA" })
+vim.api.nvim_set_hl(0, "Visual", { bg = "#6D6BC8" })
+vim.api.nvim_set_hl(0, "Comment", { fg = "#848CB5" })
+vim.api.nvim_set_hl(0, "TabLine", { fg = "#6172B0" })
+vim.api.nvim_exec_autocmds("ColorScheme", { pattern = "services-identity-day", modeline = false })
+selection = vim.api.nvim_get_hl(0, { name = "ServicesSelected", link = false })
+assert_equal(0xDCE5F5, selection.bg, "use the light fallback when no candidate is readable")
+stopped = vim.api.nvim_get_hl(0, { name = "ServicesStopped", link = false })
+assert_equal(0x3760BF, stopped.fg, "use Normal when both secondary colors are too faint")
+
 vim.api.nvim_set_hl(0, "Normal", { fg = "#151618", bg = "#FFFFFF" })
 vim.api.nvim_set_hl(0, "TabLineSel", { fg = "#151618", bg = "#E4EBFC", ctermbg = 189 })
 vim.api.nvim_set_hl(0, "DiagnosticSignInfo", { fg = "#3574D6", ctermfg = 25 })

@@ -5,6 +5,20 @@ local M = {}
 local Panel = {}
 Panel.__index = Panel
 
+local function luminance(rgb)
+  local function channel(divisor)
+    local c = (math.floor(rgb / divisor) % 256) / 255
+    return c <= 0.04045 and c / 12.92 or ((c + 0.055) / 1.055) ^ 2.4
+  end
+  return 0.2126 * channel(65536) + 0.7152 * channel(256) + 0.0722 * channel(1)
+end
+
+local function readable(fg, bg)
+  if not fg or not bg then return false end
+  local a, b = luminance(fg), luminance(bg)
+  return (math.max(a, b) + 0.05) / (math.min(a, b) + 0.05) >= 4.5
+end
+
 local function apply_panel_highlights()
   for group, source in pairs({
     ServicesRunning = "DiagnosticOk",
@@ -18,18 +32,29 @@ local function apply_panel_highlights()
 
   local normal = vim.api.nvim_get_hl(0, { name = "Normal", link = false })
   local accent = vim.api.nvim_get_hl(0, { name = "DiagnosticSignInfo", link = false })
+  local light = vim.o.background == "light"
+  local foreground = normal.fg or (light and 0x202020 or 0xDDE2EA)
+  -- The list keeps Normal text even when a theme pairs its tab background with inverted text.
   local selected = {}
-  for _, source in ipairs({ "TabLineSel", "PmenuSel", "Visual" }) do
+  for _, source in ipairs({ "TabLineSel", "PmenuSel", "CursorLine", "Visual" }) do
     local highlight = vim.api.nvim_get_hl(0, { name = source, link = false })
-    if highlight.bg and highlight.bg ~= normal.bg then
+    if highlight.bg ~= normal.bg and readable(foreground, highlight.bg) then
       selected = highlight
       break
     end
   end
-  local light = vim.o.background == "light"
-  local foreground = normal.fg or (light and 0x202020 or 0xDDE2EA)
   local background = selected.bg or (light and 0xDCE5F5 or 0x263A55)
   local terminal_background = selected.ctermbg or (light and 189 or 24)
+  local comment = vim.api.nvim_get_hl(0, { name = "Comment", link = false })
+  local tab = vim.api.nvim_get_hl(0, { name = "TabLine", link = false })
+  local stopped = readable(comment.fg, background) and comment or tab
+  if not readable(stopped.fg, background) then stopped = normal end
+  vim.api.nvim_set_hl(0, "ServicesStopped", {
+    fg = stopped.fg or foreground,
+    ctermfg = stopped.ctermfg,
+    italic = comment.italic,
+  })
+
   local surface = { fg = foreground, bg = background, ctermfg = normal.ctermfg, ctermbg = terminal_background }
   vim.api.nvim_set_hl(0, "ServicesSelected", { bg = background, ctermbg = terminal_background, bold = true })
   vim.api.nvim_set_hl(0, "ServicesLogBar", surface)
@@ -122,7 +147,7 @@ local function status_visual(service)
   elseif service.status == "RUNNING" or service.status == "STARTING" then
     return "◔", "DiagnosticWarn", "starting", "DiagnosticWarn"
   end
-  return "○", "Comment", "stopped", "Comment"
+  return "○", "ServicesStopped", "stopped", "ServicesStopped"
 end
 
 local function fit_name(name, width)
@@ -611,6 +636,7 @@ function Panel:debug_service(panel, service)
     return false
   end
   local java_debug = require("custom.java_debug")
+  if java_debug.is_debugging(service.key) then return false end
   local function launch()
     java_debug.start(service.key)
   end

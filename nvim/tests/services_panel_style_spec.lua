@@ -134,6 +134,9 @@ for _, state in ipairs(states) do
   )
   assert(state_line:find(state.detail, 1, true), state.status .. " should show its status text")
   assert(not state_line:find(":8000", 1, true), state.status .. " should not advertise a ready port")
+  if state.status == "STOPPED" then
+    assert_equal("○", highlighted_text(orders, "ServicesStopped"), "use the panel color for stopped services")
+  end
 end
 
 orders.status = "RUNNING"
