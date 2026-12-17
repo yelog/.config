@@ -31,5 +31,9 @@ return {
         server = { exit_timeout = 10000 },
       }
     end,
+    config = function(_, opts)
+      require("custom.java_lsp").install_spring_boot_classpath_forwarding()
+      require("spring_boot").setup(opts)
+    end,
   },
 }

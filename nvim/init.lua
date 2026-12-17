@@ -1,3 +1,5 @@
+require("custom.java_lsp").setup()
+
 vim.api.nvim_command("source ~/.config/nvim/base.vim")
 
 require("custom.java_properties").setup()

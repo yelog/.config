@@ -142,11 +142,16 @@ Java 8/11/17/21 installations remain available for version-specific project sett
 
 Project settings are sent during JDTLS initialization so the server configures project VMs before importing projects
 and loading Java Debug/Spring extensions. The explicit runtime list disables jdtls's duplicate VM installation scan.
-The Maven project cache is increased to 128, and both language servers receive a ten-second graceful shutdown timeout so they can save state before being
-terminated. Automatic builds, dependency source downloads, Lombok, Spring support, and application debugging remain
-enabled.
+The Maven project cache is increased to 128, and both language servers receive a ten-second graceful shutdown window so
+they can save state before being terminated. On `VimLeavePre`, the Java LSP process groups are handed to a detached
+cleanup helper before Neovim exits, so quitting no longer blocks on language-server shutdown. The helper waits up to
+ten seconds for a clean shutdown, then sends `TERM` and waits up to 750 ms before sending `KILL` if needed, so no Java
+LSP process remains. Spring Boot classpath listener commands are forwarded asynchronously, avoiding
+the plugin's eight-second main-thread wait while preserving Spring completion and classpath updates. Other language
+servers keep their existing exit behavior. Automatic builds, dependency source downloads, Lombok, Spring support, and
+application debugging remain enabled.
 
-This timeout does not repair an indexer deadlock. During testing with the installed jdtls 1.60.0, shutting down
+The ten-second window does not repair an indexer deadlock. During testing with the installed jdtls 1.60.0, shutting down
 immediately after first-import diagnostics could leave Eclipse waiting for its indexing thread, eventually causing
 forced termination. The benchmark also waits for a successful indexed workspace-symbol search before testing
 shutdown; a working definition response alone does not mean initial indexing has finished.
