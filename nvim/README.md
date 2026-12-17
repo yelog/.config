@@ -31,6 +31,50 @@ IGit uses the same escaping as the properties writer for hunk signs, change coun
 Unsaved Chinese edits appear on the affected lines. To stage or restore a decoded file, use Git
 on its saved contents.
 
+### Search from Yazi
+
+In Yazi, Cmd+Shift+F searches the focused file or recursively searches the focused directory using the same
+Find in Files window, filters, decoded `.properties` search, and preview as Neo-tree. The scope is requested
+from Yazi when the shortcut is pressed, so it follows the live focused item rather than Yazi's current
+directory or multi-selection. An empty directory or invalid path cancels the search instead of falling back
+to a cached path. The built-in yazi.nvim `Ctrl+S` search is unchanged.
+
+Press Esc to return to Yazi with its existing directory and focus. Press Enter to open the selected match and
+hide Yazi in the background so its browsing state and unfinished tasks remain intact. Cmd+E restores that
+hidden Yazi window with its directory, focus, and selection. When Yazi is already visible, Cmd+E keeps its
+existing close behavior. If Yazi does not report a usable focused path in time, Neovim shows a warning and
+returns to the terminal. Starting a search from a code buffer still covers the whole project.
+
+### History from Yazi
+
+In Yazi, Cmd+Shift+H opens the IGit log for the live focused file or directory, matching the Neo-tree
+history flow. A focused file uses IGit file history; a focused directory uses IGit directory history
+(`--directory-history`), including its subdirectories. The live focused item is requested from Yazi when
+the shortcut is pressed, so multi-selection or Yazi's current directory does not widen the scope. An empty
+directory, invalid path, or directory symlink shows a warning and keeps you in Yazi without opening IGit.
+
+File history needs `igit.nvim` and an IGit executable that supports log for a path. Directory history
+additionally needs the IGit `directory-history` capability. Closing IGit returns focus to the same Yazi
+window and restores terminal input mode automatically.
+
+### Search regression tests
+
+Run these from this `nvim` directory:
+
+```sh
+nvim --headless -u NONE -i NONE -n -l tests/yazi_search_spec.lua
+nvim --headless -u NONE -i NONE -n -l tests/yazi_search_integration_spec.lua
+```
+
+The first test uses stubs to check DDS validation, request correlation, timeouts, Enter hiding, Cmd+E
+restoration, and Cmd+Shift+H dispatch to file or directory history, including symlink rejection and IGit
+errors. The integration test requires the installed `yazi`, `ya`, `rg`, `yazi.nvim`, and `snacks.nvim`.
+It drives a real Yazi process against a temporary project and checks directory and single-file search scopes,
+Unicode and quoted paths, decoded properties, empty directories, multi-selection, Esc, Enter, and restoration.
+When `igit.nvim` and an IGit executable with the `directory-history` capability are available, it also opens
+real file and directory histories, verifies their arguments and project cwd, and confirms closing IGit returns
+to Yazi with terminal input restored; otherwise the history checks print a skip reason.
+
 ## Prerequisites
 
 - JDK 25 or newer to run jdtls and the Spring language server. Discovery uses an installed SDKMAN JDK automatically, including `25.0.2-amzn` on this machine. Set `NVIM_JAVA_HOME` or `JAVA_HOME_25` to select another compatible language-server JDK. An incompatible `NVIM_JAVA_HOME` produces an explicit error and prevents either server from launching on the project's JVM.

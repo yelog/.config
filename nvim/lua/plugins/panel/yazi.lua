@@ -1,3 +1,5 @@
+local yazi_search = require("custom.yazi_search")
+
 ---@type LazySpec
 return {
   "mikavilpas/yazi.nvim",
@@ -34,6 +36,10 @@ return {
     keymaps = {
       show_help = "?",
     },
+    forwarded_dds_events = { "nvim-cycle-buffer", yazi_search.event_kind },
+    set_keymappings_function = function(buffer, _, context)
+      yazi_search.attach(buffer, context)
+    end,
   },
   -- 👇 if you use `open_for_directories=true`, this is recommended
   init = function()
