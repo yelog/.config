@@ -1,3 +1,11 @@
+local state = vim.env.XDG_STATE_HOME
+if not state or state == "" then
+  state = vim.fn.expand("~/.local/state")
+elseif state:sub(1, 1) ~= "/" then
+  vim.notify("LazyDB: XDG_STATE_HOME must be an absolute path", vim.log.levels.ERROR)
+  return {}
+end
+
 return {
   "yelog/lazydb.nvim",
   dev = true,
@@ -21,8 +29,8 @@ return {
     },
   },
   opts = {
-    executable = "lazydb",
-    -- executable = "/Users/yelog/workspace/tui/lazydb/target/release/lazydb",
+    -- Keep the symlink so new TUI and LSP jobs follow lazydb-use without reloading.
+    executable = vim.fs.joinpath(state, "lazydb", "launcher", "lazydb"),
     -- profile = "lssc-uat",
     window = { width = 0.92, height = 0.90, border = "rounded" },
     lsp = {

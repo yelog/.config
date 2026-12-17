@@ -46,6 +46,8 @@
 !/lazydb/
 /lazydb/sql/
 /lazydb/credential.key
+!/lazydb-use/
+/lazydb-use/**/__pycache__/
 # Track the IGit launcher; keep local app settings and backups ignored.
 !/igit/
 /igit/*

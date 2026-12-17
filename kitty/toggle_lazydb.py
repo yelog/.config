@@ -1,5 +1,4 @@
 import os
-import shutil
 
 from kittens.tui.handler import result_handler
 
@@ -30,9 +29,22 @@ def handle_result(args, result, target_window_id, boss):
         window.close()
         return
 
-    cwd = window.cwd_of_child or boss.active_tab.cwd
-    lazydb = shutil.which(LAZYDB_COMMAND) or LAZYDB_COMMAND
+    state = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+    if not os.path.isabs(state):
+        boss.show_error(
+            "LazyDB: cannot open",
+            "XDG_STATE_HOME must be an absolute path. Fix it and run lazydb-use status.",
+        )
+        return
+    lazydb = os.path.join(state, "lazydb", "launcher", LAZYDB_COMMAND)
+    if not os.path.islink(lazydb) or not os.path.isfile(lazydb) or not os.access(lazydb, os.X_OK):
+        boss.show_error(
+            "LazyDB: cannot open",
+            f"Selected executable is unavailable: {lazydb}\nRun lazydb-use status or lazydb-use stable.",
+        )
+        return
 
+    cwd = window.cwd_of_child or boss.active_tab.cwd
     path = os.environ.get("PATH", "")
     homebrew_paths = (
         "/opt/homebrew/bin",
