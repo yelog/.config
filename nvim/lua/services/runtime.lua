@@ -363,7 +363,13 @@ function Runtime:start(key, opts)
   service.generation = service.generation + 1
   local generation = service.generation
   local profile = opts.profile
-  if profile == nil then profile = service.metadata.profile end
+  if profile == nil then
+    if service.definition.prepare_launch then
+      profile = require("services.state").get_profile(service.metadata.project_root)
+    else
+      profile = service.metadata.profile
+    end
+  end
   local override = require("services.launch_config").get(service.metadata.project_root, service.key)
   if type(override.mavenProfile) == "string" and override.mavenProfile ~= "" then profile = override.mavenProfile end
   self:_reset_metadata(service, profile)
@@ -378,46 +384,67 @@ function Runtime:start(key, opts)
   service.status = "STARTING"
   self:_emit(service, "starting")
 
-  local command = vim.deepcopy(service.definition.cmd)
-  if type(service.definition.prepare) == "function" then
-    local ok, prepared = pcall(service.definition.prepare, service.definition, profile, override)
-    if not ok or type(prepared) ~= "table" or not prepared[1] then
-      service.status = "FAILED"
-      service.last_error = ok and "invalid prepared command" or prepared
-      renderer:push("stderr", "[start error] " .. tostring(service.last_error) .. "\n")
-      self:_emit(service, "failed", service.last_error)
-      return false
-    end
-    command = prepared
+  local function active()
+    return not self.shutting_down and not service.disposed and service.generation == generation
+      and service.status == "STARTING"
   end
 
-  local ok, process = pcall(self.spawn, command, {
-    cwd = service.cwd,
-    env = vim.tbl_extend("force", {}, service.env or {}, type(override.env) == "table" and override.env or {}),
-    on_output = function(stream, err, data)
-      self:_on_output(service, generation, stream, err, data)
-    end,
-  }, function(result)
-    self:_on_exit(service, generation, result)
-  end)
-  if not ok or not process then
+  local function fail(err)
     service.status = "FAILED"
-    service.last_error = ok and "failed to start service" or process
-    renderer:push("stderr", "[start error] " .. tostring(service.last_error) .. "\n")
+    service.last_error = tostring(err)
+    renderer:push("stderr", "[start error] " .. service.last_error .. "\n")
     self:_emit(service, "failed", service.last_error)
     return false
   end
-  if service.generation ~= generation or service.status ~= "STARTING" then
-    kill_process(process, 15)
-    return false
+
+  local function track(process)
+    service.process = process
+    service.process_group_id = process.group_id
   end
 
-  service.process = process
-  service.process_group_id = process.group_id
-  service.status = "RUNNING"
-  self:_start_health_check(service, generation)
-  self:_emit(service, "started")
-  return true
+  local function launch(command, err, cwd)
+    if service.generation ~= generation or service.disposed then return false end
+    if not active() then
+      -- A stop/restart during compilation waits for the compiler to exit.
+      if service.stop_requested or self.shutting_down then self:_on_exit(service, generation, { code = 0 }) end
+      return false
+    end
+    service.process, service.process_group_id = nil, nil
+    if err or type(command) ~= "table" or not command[1] then return fail(err or "invalid prepared command") end
+    local ok, process = pcall(self.spawn, command, {
+      cwd = cwd or service.cwd,
+      env = vim.tbl_extend("force", {}, service.env or {}, type(override.env) == "table" and override.env or {}),
+      on_output = function(stream, output_err, data)
+        self:_on_output(service, generation, stream, output_err, data)
+      end,
+    }, function(result)
+      self:_on_exit(service, generation, result)
+    end)
+    if not ok or not process then return fail(ok and "failed to start service" or process) end
+    if not active() then
+      kill_process(process, 15)
+      return false
+    end
+    track(process)
+    service.status = "RUNNING"
+    self:_start_health_check(service, generation)
+    self:_emit(service, "started")
+    return true
+  end
+
+  if service.definition.prepare_launch then
+    local ok, err = pcall(service.definition.prepare_launch, service, profile, override,
+      { active = active, track = track }, launch)
+    if not ok then return fail(err) end
+    return true
+  end
+  local command = vim.deepcopy(service.definition.cmd)
+  if type(service.definition.prepare) == "function" then
+    local ok, prepared = pcall(service.definition.prepare, service.definition, profile, override)
+    if not ok then return fail(prepared) end
+    command = prepared
+  end
+  return launch(command)
 end
 
 function Runtime:stop(key, opts)
@@ -437,12 +464,13 @@ function Runtime:stop(key, opts)
     service.generation = service.generation + 1
     service.status = "STOPPED"
     self:_emit(service, "stopped")
+    if opts.restart then return self:start(key, { profile = opts.profile }) end
     return true
   end
 
   service.stop_requested = true
   service.restart_after_stop = opts.restart == true
-  service.restart_profile = opts.profile or service.metadata.profile
+  service.restart_profile = opts.profile
   service.status = "STOPPING"
   self:_emit(service, "stopping")
   if service.process then
@@ -538,6 +566,17 @@ function Runtime:archive_terminal_output(key, terminal_bufnr)
   return true
 end
 
+function Runtime:begin_debug(key, profile)
+  local service = self:get(key)
+  if self.shutting_down or not service or active_statuses[service.status] then return false end
+  service.generation = service.generation + 1
+  self:_reset_metadata(service, profile)
+  self:reset_output(key)
+  service.status = "STARTING"
+  self:_emit(service, "starting")
+  return true
+end
+
 function Runtime:set_debugging(key, debugging)
   local service = self:get(key)
   if not service then return false end
@@ -582,7 +621,7 @@ function Runtime:begin_shutdown()
     service.restart_after_stop = false
     service.restart_profile = nil
 
-    if service.status == "RESTART_PENDING" then
+    if service.status == "RESTART_PENDING" or (service.status == "STARTING" and not service.process) then
       service.stop_requested = false
       service.status = "STOPPED"
       self:_emit(service, "stopped")
@@ -627,7 +666,7 @@ function Runtime:force_shutdown()
     service.restart_after_stop = false
     service.restart_profile = nil
 
-    if service.status == "RESTART_PENDING" then
+    if service.status == "RESTART_PENDING" or (service.status == "STARTING" and not service.process) then
       service.stop_requested = false
       service.status = "STOPPED"
       self:_emit(service, "stopped")

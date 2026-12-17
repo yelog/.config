@@ -47,18 +47,25 @@ on its saved contents.
 
 After the first installation, restart Neovim before opening the project so jdtls receives the new bundles during initialization.
 
-## Debug a service
+## Run and debug a service
 
-1. Start Neovim from the repository root: `nvim .`.
-2. Open any Java source file and wait until jdtls finishes importing the Maven project. Check `:LspInfo` if needed.
-3. Set a breakpoint with `<leader>db`.
-4. Open the Services panel with `<leader>oo`.
-5. Optional: press `p` in the panel and select the active Spring profile.
-6. Move to the required service and press `<leader>d`.
-7. The row changes to `◆ debugging` when DAP owns the service process.
-   The service's DAP terminal replaces its existing output in the right-hand Services pane; no extra split is opened.
-8. Use `<leader>dc` to continue, `<leader>do` to step over, `<leader>di` to step into, and `<leader>dO` to step out.
-9. Press `S` on the service or `<leader>dt` anywhere to terminate debugging.
+1. Open the repository in Neovim and use `<leader>oo` to open Services.
+2. Select a Maven build profile with `p` if needed. Each service can override the Maven profile, Spring profile, JVM options, application arguments and environment in `.nvim/services.json`.
+3. Select a service. Press `s` to run it or set a breakpoint with `<leader>db` and press `<leader>d` in the panel to debug it.
+4. Save changes to shared modules and press `r` for a fresh Run. Press `S` to stop the service.
+
+For Maven services, both modes wait for JDT LS to import the workspace. They compile the selected services and their upstream modules with `mvn -pl <modules> -am compile` and launch the main class with the project JVM and classpath resolved by JDT LS. Sibling modules load from their workspace build outputs. Maven processes resources with the selected profile.
+
+Compatible Run and Debug requests within 350 ms of the first request are compiled together when they share the
+same reactor, Maven profile, and build environment. After compilation succeeds, all services in the batch launch
+in parallel. A later batch waits until services launched by the previous batch report Spring Boot readiness, stop,
+fail, or reach the 120-second startup limit before recompiling shared Maven outputs. Different profiles or build
+environments use separate FIFO batches. Stopping one waiting service cancels only that launch; the shared compiler
+stops when every service waiting on it is cancelled.
+
+On each new JDT LS connection, Services resolves one launch configuration first to let Eclipse initialize its Maven
+classpath provider. Other services then resolve their own configurations in parallel. If JDT LS reports that the
+m2e classpath provider is missing, Services retries only the classpath request after 100, 300, and 600 ms.
 
 The service whose log is displayed has a persistent highlighted row and a `▸` marker, including when
 keyboard focus moves into the log. The log header repeats its name and status/ready port, with

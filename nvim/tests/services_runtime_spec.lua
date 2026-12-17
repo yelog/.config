@@ -309,4 +309,24 @@ if vim.uv.os_uname().sysname ~= "Windows_NT" and vim.fn.executable("python3") ==
   stubborn_runtime:dispose(stubborn_service.key)
 end
 
+local debug_generation_runtime = require("services.runtime").new()
+local debug_generation_service = debug_generation_runtime:register(vim.tbl_extend("force", {}, definition, {
+  key = "service::debug-generation",
+}))
+local initial_generation = debug_generation_service.generation
+assert(debug_generation_runtime:begin_debug(debug_generation_service.key, "dev"),
+  "debug launch should prepare an inactive service")
+assert_equal(initial_generation + 1, debug_generation_service.generation,
+  "each debug launch should receive a generation that identifies its startup")
+assert(debug_generation_runtime:set_debugging(debug_generation_service.key, true))
+assert_equal(false, debug_generation_runtime:begin_debug(debug_generation_service.key, "dev"),
+  "an active debug session must not begin another launch")
+assert(debug_generation_runtime:set_debugging(debug_generation_service.key, false))
+assert(debug_generation_runtime:begin_debug(debug_generation_service.key, "dev"),
+  "a stopped debug session should allow another launch")
+assert_equal(initial_generation + 2, debug_generation_service.generation,
+  "restarting debug should retire startup barriers from the previous generation")
+debug_generation_runtime:set_debugging(debug_generation_service.key, false)
+debug_generation_runtime:dispose(debug_generation_service.key)
+
 print("services-runtime-tests: ok")
