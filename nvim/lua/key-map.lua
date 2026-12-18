@@ -325,7 +325,6 @@ map("n", "gD", function()
   end
   require('snacks').picker.lsp_implementations()
 end, { desc = "Goto implementation" })
--- map("n", "gu", function() require("fzf-lua").lsp_references() end, { desc = "Goto references" })
 vim.keymap.set('n', 'gu', function()
   if require("custom.mybatis_navigation").usages() then
     return
@@ -333,7 +332,7 @@ vim.keymap.set('n', 'gu', function()
   if require('i18n').i18n_key_usages() then
     return
   end
-  require("fzf-lua").lsp_references({ includeDeclaration = false })
+  require("custom.lsp_references").open()
 end, { desc = 'i18n usages or LSP references' })
 
 map("n", "<leader>fk", function() require("fzf-lua").keymaps() end, { desc = "Search keymaps" })
