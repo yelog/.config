@@ -263,6 +263,47 @@ seconds, with clean Java/Spring shutdowns in 0.39/0.90 seconds. Both runs return
 Java 17 project JDK and compiler settings, and exposed Spring and Java Debug commands. The warm run also used
 Java 17 as the parent process's `JAVA_HOME`.
 
+## MyBatis navigation
+
+In Maven projects, place the cursor on a Java method name or inside a quoted Mapper XML attribute value.
+
+| Cursor | `gd` | `gD` | `gu` |
+| --- | --- | --- | --- |
+| Java Mapper method or call | Java definition or declaration | XML statement | Java references |
+| XML statement `id` | Mapper interface method | Default LSP action | Java references |
+| XML `resultType`, `parameterType`, or another Java type attribute | Java type in the project | Default LSP action | Default LSP action |
+| XML `<include refid="…">` | Matching `<sql id="…">` in the current or explicitly named namespace | Default LSP action | Default LSP action |
+| XML `<sql id="…">` | Default LSP action | Default LSP action | Matching `<include refid="…">` references |
+
+The XML shortcuts use the Java and XML Tree-sitter parsers. Only `select`, `insert`, `update`, and `delete`
+statement IDs link to Mapper methods. SQL text, quotes, and comments keep the usual editor shortcuts.
+On a statement ID, `gu` loads the interface in the background and waits for JDTLS. On a SQL fragment ID,
+`gu` searches Mapper XML files in the Maven project for direct includes without starting Java. Short `refid`
+values match within the same namespace. Fully qualified references can also come from other Mappers.
+One reference opens directly. Multiple references use the same Snacks picker as Java, and canceling
+keeps the XML cursor in place.
+
+## MyBatis diagnostics
+
+Mapper XML buffers show SQL fragment problems under the `mybatis` diagnostic source:
+
+| Code | Severity | Message | Meaning |
+| --- | --- | --- | --- |
+| `unused-mybatis-sql-fragment` | Warning | `not used: <sql id="…">` | No `<include>` references this fragment in its namespace |
+| `unresolved-mybatis-include` | Error | `SQL fragment not found: <include refid="…">` | No matching `<sql>` definition exists in scope |
+
+Diagnostics underline only the `id` or `refid` value inside the quotes. The XML namespace uses its own
+virtual-text configuration so warnings appear inline even though global virtual text is limited to errors.
+The existing Java Mapper missing-statement diagnostics are unchanged.
+
+Fragments are indexed across the Maven reactor, excluding `target/`. A short `refid` resolves only in the
+current file's Mapper namespace; a qualified `refid` resolves in the explicitly named namespace, including
+from other Mapper files. Loaded buffers contribute unsaved content. XML comments and SQL text are ignored.
+References containing `${…}` are dynamic, so they are not reported as unresolved and suppress unused
+warnings conservatively. The index refreshes on opening a Mapper, entering or editing its buffer, leaving
+Insert mode, and saving; loaded dependent Mapper buffers update together. Parsed XML is cached per buffer
+change tick or disk file metadata.
+
 ## Java highlighting
 
 The JB theme distinguishes Java symbol roles in both dark and light backgrounds:

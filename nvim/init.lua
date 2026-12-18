@@ -3,6 +3,7 @@ require("custom.java_lsp").setup()
 vim.api.nvim_command("source ~/.config/nvim/base.vim")
 
 require("custom.java_properties").setup()
+require("custom.mybatis_diagnostics").setup()
 
 -- Create a predictable server socket for kitty remote control
 local server_dir = "/tmp/nvim-" .. (vim.env.USER or "nvim")

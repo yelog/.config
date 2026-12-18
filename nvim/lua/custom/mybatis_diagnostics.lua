@@ -2,6 +2,10 @@ local navigation = require("custom.mybatis_navigation")
 
 local M = {}
 local namespace = vim.api.nvim_create_namespace("mybatis-missing-statement")
+local xml_namespace = vim.api.nvim_create_namespace("mybatis-xml-fragments")
+
+local unused_code = "unused-mybatis-sql-fragment"
+local unresolved_code = "unresolved-mybatis-include"
 
 local prefixes = {
   insert = { "insert", "add", "create", "save" },
@@ -79,6 +83,201 @@ function M.refresh(bufnr)
   local diagnostics = M.build_diagnostics(methods, statements)
   vim.diagnostic.set(namespace, bufnr, diagnostics, {})
   return diagnostics
+end
+
+local function fragment_diagnostic(attr, message, severity, code, details)
+  return {
+    lnum = attr.row - 1,
+    col = attr.col,
+    end_lnum = attr.row - 1,
+    end_col = attr.end_col,
+    severity = severity,
+    message = message,
+    source = "mybatis",
+    code = code,
+    user_data = details,
+  }
+end
+
+function M.build_fragment_diagnostics(documents)
+  local definitions = {}
+  local references = {}
+  local has_dynamic_reference = false
+
+  local function bucket(index, mapper_namespace)
+    local ids = index[mapper_namespace]
+    if not ids then
+      ids = {}
+      index[mapper_namespace] = ids
+    end
+    return ids
+  end
+
+  for _, document in ipairs(documents) do
+    for _, attr in ipairs(document.attributes or {}) do
+      if attr.tag == "sql" and attr.name == "id" then
+        local ids = bucket(definitions, document.namespace)
+        ids[attr.value] = (ids[attr.value] or 0) + 1
+      elseif attr.tag == "include" and attr.name == "refid" then
+        if attr.value:find("${", 1, true) then
+          has_dynamic_reference = true
+        else
+          local target_namespace, target_id = navigation._sql_reference(document.namespace, attr.value)
+          local ids = bucket(references, target_namespace)
+          ids[target_id] = (ids[target_id] or 0) + 1
+        end
+      end
+    end
+  end
+
+  local diagnostics = {}
+  for _, document in ipairs(documents) do
+    local items = {}
+    for _, attr in ipairs(document.attributes or {}) do
+      if attr.tag == "sql" and attr.name == "id" then
+        local refs = references[document.namespace]
+        if not has_dynamic_reference and not (refs and refs[attr.value]) then
+          table.insert(
+            items,
+            fragment_diagnostic(
+              attr,
+              string.format('not used: <sql id="%s">', attr.value),
+              vim.diagnostic.severity.WARN,
+              unused_code,
+              { kind = "sql-fragment", namespace = document.namespace, id = attr.value }
+            )
+          )
+        end
+      elseif attr.tag == "include" and attr.name == "refid" and not attr.value:find("${", 1, true) then
+        local target_namespace, target_id = navigation._sql_reference(document.namespace, attr.value)
+        local ids = definitions[target_namespace]
+        if not (ids and ids[target_id]) then
+          table.insert(
+            items,
+            fragment_diagnostic(
+              attr,
+              string.format('SQL fragment not found: <include refid="%s">', attr.value),
+              vim.diagnostic.severity.ERROR,
+              unresolved_code,
+              { kind = "include", namespace = target_namespace, id = target_id, refid = attr.value }
+            )
+          )
+        end
+      end
+    end
+    table.sort(items, function(left, right)
+      return left.lnum < right.lnum or (left.lnum == right.lnum and left.col < right.col)
+    end)
+    diagnostics[document.path] = items
+  end
+  return diagnostics
+end
+
+local function project_xml_files(root)
+  local result = vim.fn.systemlist({
+    "rg",
+    "-l",
+    "-F",
+    "-g",
+    "*.xml",
+    "-g",
+    "!**/target/**",
+    "-e",
+    "<sql",
+    "-e",
+    "<include",
+    "--",
+    root,
+  })
+  local paths, seen = {}, {}
+  if vim.v.shell_error == 0 then
+    for _, path in ipairs(result) do
+      if not seen[path] then
+        seen[path] = true
+        table.insert(paths, path)
+      end
+    end
+  end
+  for _, buffer in ipairs(vim.fn.getbufinfo({ bufloaded = 1 })) do
+    local path = buffer.name
+    if
+      path ~= ""
+      and path:match("%.xml$")
+      and vim.startswith(path, root .. "/")
+      and not path:find("/target/", 1, true)
+      and not seen[path]
+    then
+      seen[path] = true
+      table.insert(paths, path)
+    end
+  end
+  table.sort(paths)
+  return paths
+end
+
+local document_cache = {}
+
+local function parsed_document(path)
+  local bufnr = vim.fn.bufnr(path)
+  local key
+  if bufnr > 0 and vim.api.nvim_buf_is_loaded(bufnr) then
+    key = string.format("buffer:%d:%d", bufnr, vim.api.nvim_buf_get_changedtick(bufnr))
+  else
+    local stat = vim.uv.fs_stat(path)
+    key = stat
+        and string.format(
+          "disk:%d:%d:%d:%d:%d:%d",
+          stat.mtime.sec,
+          stat.mtime.nsec,
+          stat.ctime.sec,
+          stat.ctime.nsec,
+          stat.size,
+          stat.ino
+        )
+      or "missing"
+  end
+  local cached = document_cache[path]
+  if cached and cached.key == key then
+    return cached.parsed
+  end
+  local parsed = navigation._parse_xml(navigation._source_lines(path))
+  document_cache[path] = { key = key, parsed = parsed }
+  return parsed
+end
+
+local function project_documents(root)
+  local documents = {}
+  for _, path in ipairs(project_xml_files(root)) do
+    local parsed = parsed_document(path)
+    if parsed then
+      table.insert(documents, { path = path, namespace = parsed.namespace, attributes = parsed.attributes })
+    end
+  end
+  return documents
+end
+
+local function refresh_xml_project(root)
+  local diagnostics = M.build_fragment_diagnostics(project_documents(root))
+  for _, bufnr in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_is_loaded(bufnr) then
+      local path = vim.api.nvim_buf_get_name(bufnr)
+      if path:match("%.xml$") and vim.startswith(path, root .. "/") then
+        vim.diagnostic.set(xml_namespace, bufnr, diagnostics[path] or {}, {})
+      end
+    end
+  end
+  return diagnostics
+end
+
+function M.refresh_xml(bufnr)
+  bufnr = bufnr or vim.api.nvim_get_current_buf()
+  local path = vim.api.nvim_buf_get_name(bufnr)
+  local root = path ~= "" and navigation._maven_root(path) or nil
+  if not root then
+    vim.diagnostic.reset(xml_namespace, bufnr)
+    return {}
+  end
+  return refresh_xml_project(root)[path] or {}
 end
 
 local function insert_lines(lines, tag, id)
@@ -213,23 +412,97 @@ end
 
 function M.setup()
   local group = vim.api.nvim_create_augroup("mybatis_xml_diagnostics", { clear = true })
+  vim.diagnostic.config({
+    virtual_text = {
+      spacing = 2,
+      severity = { min = vim.diagnostic.severity.WARN },
+      source = "if_many",
+      prefix = "●",
+    },
+  }, xml_namespace)
+
+  local function attach_xml(buffer, refresh)
+    if not vim.api.nvim_buf_is_valid(buffer) or not vim.api.nvim_buf_is_loaded(buffer) then
+      return
+    end
+    local path = vim.api.nvim_buf_get_name(buffer)
+    if path == "" or not path:match("%.xml$") then
+      return
+    end
+    if not vim.b[buffer].mybatis_xml_diagnostics_attached then
+      local parsed = navigation._parse_xml(vim.api.nvim_buf_get_lines(buffer, 0, -1, false))
+      if not parsed or not navigation._maven_root(path) then
+        return
+      end
+
+      local buffer_group = vim.api.nvim_create_augroup("mybatis_xml_buffer_" .. buffer, { clear = true })
+      vim.api.nvim_create_autocmd({ "BufEnter", "TextChanged", "InsertLeave" }, {
+        group = buffer_group,
+        buffer = buffer,
+        callback = function()
+          M.refresh_xml(buffer)
+        end,
+      })
+      vim.b[buffer].mybatis_xml_diagnostics_attached = true
+    end
+    if refresh ~= false then
+      M.refresh_xml(buffer)
+    end
+  end
+
+  vim.api.nvim_create_autocmd("FileType", {
+    group = group,
+    pattern = "xml",
+    callback = function(args)
+      attach_xml(args.buf)
+    end,
+  })
   vim.api.nvim_create_autocmd("BufWritePost", {
     group = group,
     pattern = "*.xml",
     callback = function(args)
-      local parsed = navigation._parse_xml(navigation._read_file(args.file) or {})
-      if not parsed then return end
+      local parsed = navigation._parse_xml(navigation._source_lines(args.file))
+      local attached = vim.b[args.buf].mybatis_xml_diagnostics_attached
+      if not attached and parsed then
+        attach_xml(args.buf, false)
+        attached = true
+      end
       local root = navigation._maven_root(args.file)
-      if not root then return end
-      for _, path in ipairs(navigation._java_for_namespace(root, parsed.namespace)) do
-        local bufnr = vim.fn.bufnr(path)
-        if bufnr > 0 and vim.api.nvim_buf_is_loaded(bufnr) then M.refresh(bufnr) end
+      if not root then
+        return
+      end
+      if attached or parsed then
+        refresh_xml_project(root)
+      end
+      if parsed then
+        for _, path in ipairs(navigation._java_for_namespace(root, parsed.namespace)) do
+          local bufnr = vim.fn.bufnr(path)
+          if bufnr > 0 and vim.api.nvim_buf_is_loaded(bufnr) then
+            M.refresh(bufnr)
+          end
+        end
       end
     end,
   })
+  local roots = {}
+  for _, buffer in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_is_loaded(buffer) and vim.bo[buffer].filetype == "xml" then
+      attach_xml(buffer, false)
+      if vim.b[buffer].mybatis_xml_diagnostics_attached then
+        local root = navigation._maven_root(vim.api.nvim_buf_get_name(buffer))
+        if root then
+          roots[root] = true
+        end
+      end
+    end
+  end
+  for root in pairs(roots) do
+    refresh_xml_project(root)
+  end
 end
 
 M._insert_lines = insert_lines
 M._namespace = namespace
+M._xml_namespace = xml_namespace
 
 return M

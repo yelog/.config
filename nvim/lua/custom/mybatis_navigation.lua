@@ -1,6 +1,16 @@
 local M = {}
+local syntax = require("custom.mybatis_treesitter")
 
 local statement_tags = { select = true, insert = true, update = true, delete = true }
+local type_attributes = {
+  namespace = true,
+  resultType = true,
+  parameterType = true,
+  type = true,
+  javaType = true,
+  ofType = true,
+  typeHandler = true,
+}
 
 local function notify(message, level)
   vim.notify("MyBatis: " .. message, level or vim.log.levels.INFO)
@@ -11,13 +21,29 @@ local function read_file(path)
   return ok and lines or nil
 end
 
+local function source_lines(path)
+  local bufnr = vim.fn.bufnr(path)
+  if bufnr > 0 and vim.api.nvim_buf_is_loaded(bufnr) then
+    return vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
+  end
+  return read_file(path) or {}
+end
+
+local function java_package(lines)
+  for _, line in ipairs(lines) do
+    local name = line:match("^%s*package%s+([%w_%.]+)%s*;")
+    if name then
+      return name
+    end
+  end
+end
+
 local function parse_java(lines)
-  local package_name
+  local package_name = java_package(lines)
   local interface_name
   local is_mapper = false
 
   for _, line in ipairs(lines) do
-    package_name = package_name or line:match("^%s*package%s+([%w_%.]+)%s*;")
     interface_name = interface_name or line:match("%f[%w]interface%s+([%w_]+)")
     is_mapper = is_mapper or line:match("@Mapper") ~= nil or line:match("extends%s+BaseMapper%s*<") ~= nil
   end
@@ -29,37 +55,25 @@ local function parse_java(lines)
 end
 
 local function parse_xml(lines)
-  for _, line in ipairs(lines) do
-    local namespace = line:match('<mapper%s+namespace%s*=%s*"([^"]+)"')
-      or line:match("<mapper%s+namespace%s*=%s*'([^']+)'")
-    if namespace then
-      return { namespace = namespace }
+  local attributes = syntax.xml_attributes(lines)
+  for _, attribute in ipairs(attributes) do
+    if attribute.tag == "mapper" and attribute.name == "namespace" then
+      return { namespace = attribute.value, attributes = attributes }
     end
   end
 end
 
-local function statement_at(lines, row)
-  for index = math.min(row, #lines), 1, -1 do
-    local line = lines[index]
-    local tag, id = line:match("<%s*([%a]+)[^>]-id%s*=%s*\"([^\"]+)\"")
-    if not tag then
-      tag, id = line:match("<%s*([%a]+)[^>]-id%s*=%s*'([^']+)'")
-    end
-    if tag and statement_tags[tag] and id then
-      return { id = id, row = index }
-    end
-    if line:match("</%s*[a-z]+%s*>") and index ~= row then
-      return nil
+local function symbol_at(symbols, row, col)
+  for _, symbol in ipairs(symbols) do
+    if symbol.row == row and (col == nil or (col >= symbol.col and col < symbol.end_col)) then
+      return symbol
     end
   end
 end
 
-local function method_at(lines, row)
-  local line = lines[row] or ""
-  local method = line:match("([%w_]+)%s*%(")
-  if method and not ({ if_ = true, for_ = true, while_ = true, switch_ = true })[method .. "_"] then
-    return method
-  end
+local function method_at(lines, row, col)
+  local method = symbol_at(syntax.java_methods(lines), row, col)
+  return method and method.name
 end
 
 local function maven_root(path)
@@ -79,15 +93,15 @@ local function maven_root(path)
 end
 
 local function rg(pattern, root, glob)
-  local result = vim.fn.systemlist({ "rg", "-l", "-g", glob, pattern, root })
+  local result = vim.fn.systemlist({ "rg", "-l", "-F", "-g", glob, "-g", "!**/target/**", "--", pattern, root })
   return vim.v.shell_error == 0 and result or {}
 end
 
 local function xml_for_namespace(root, fqcn)
-  local candidates = rg("namespace\\s*=", root, "*.xml")
+  local candidates = rg(fqcn, root, "*.xml")
   local matches = {}
   for _, path in ipairs(candidates) do
-    local parsed = parse_xml(read_file(path) or {})
+    local parsed = parse_xml(source_lines(path))
     if parsed and parsed.namespace == fqcn then
       table.insert(matches, path)
     end
@@ -96,14 +110,14 @@ local function xml_for_namespace(root, fqcn)
 end
 
 local function java_for_namespace(root, fqcn)
-  local package_name, class_name = fqcn:match("^(.+)%.([^.]+)$")
+  local package_name, class_name = fqcn:match("^([%w_%.]+)%.([%w_]+)$")
   if not package_name then
     return {}
   end
   local candidates = rg("package", root, class_name .. ".java")
   local matches = {}
   for _, path in ipairs(candidates) do
-    local parsed = parse_java(read_file(path) or {})
+    local parsed = parse_java(source_lines(path))
     if parsed and parsed.fqcn == fqcn then
       table.insert(matches, path)
     end
@@ -111,14 +125,19 @@ local function java_for_namespace(root, fqcn)
   return matches
 end
 
-local function statement_locations(paths, id)
+local function location(path, symbol, name)
+  return { path = path, row = symbol.row, col = symbol.col, label = path .. ":" .. symbol.row .. "  " .. name }
+end
+
+local function statement_locations(paths, id, tag)
   local matches = {}
-  local escaped = vim.pesc(id)
   for _, path in ipairs(paths) do
-    for row, line in ipairs(read_file(path) or {}) do
-      if line:match("<%s*[a-z]+[^>]-id%s*=%s*[\"']" .. escaped .. "[\"']") then
-        local _, quote_end = line:find("id%s*=%s*[\"']")
-        table.insert(matches, { path = path, row = row, col = quote_end, label = path .. ":" .. row .. "  " .. id })
+    for _, attr in ipairs(syntax.xml_attributes(source_lines(path))) do
+      local matches_tag = tag == attr.tag or (not tag and statement_tags[attr.tag])
+      if matches_tag and attr.name == "id" and (not id or attr.value == id) then
+        local item = location(path, attr, attr.value)
+        item.tag, item.id = attr.tag, attr.value
+        table.insert(matches, item)
       end
     end
   end
@@ -126,206 +145,309 @@ local function statement_locations(paths, id)
 end
 
 local function java_method_locations(paths, id)
-  local escaped = vim.pesc(id)
   local matches = {}
   for _, path in ipairs(paths) do
-    for row, line in ipairs(read_file(path) or {}) do
-      if line:match("[%w_<>%,%s%[%]%.?]+%s+" .. escaped .. "%s*%(") then
-        local start = line:find(escaped .. "%s*%(")
-        table.insert(matches, { path = path, row = row, col = start - 1, label = path .. ":" .. row .. "  " .. id })
+    for _, method in ipairs(syntax.java_methods(source_lines(path))) do
+      if method.name == id then
+        table.insert(matches, location(path, method, id))
       end
     end
   end
   return matches
 end
 
-local function java_methods(lines)
-  local methods = {}
-  local keywords = { if_ = true, for_ = true, while_ = true, switch_ = true }
-  for row, line in ipairs(lines) do
-    local name = line:match("([%w_]+)%s*%(")
-    local start = name and line:find(name, 1, true)
-    if name and not keywords[name .. "_"] then
-      local before = line:sub(1, start - 1)
-      if before:match("[%w_>%]%)]%s*$") then
-        table.insert(methods, {
-          name = name,
-          row = row,
-          col = start - 1,
-          end_col = start - 1 + #name,
-        })
-      end
-    end
+local function java_type_locations(root, fqcn)
+  local package_name, class_name = fqcn:match("^([%w_%.]+)%.([%w_$]+)$")
+  if not package_name then
+    return {}
   end
-  return methods
-end
-
-local function statement_details(paths)
+  local outer = class_name:match("^[%w_]+")
+  local name = class_name:match("[%w_]+$")
+  if not outer or not name then
+    return {}
+  end
   local matches = {}
-  for _, path in ipairs(paths) do
-    for row, line in ipairs(read_file(path) or {}) do
-      local tag, id = line:match("<%s*([%a]+)[^>]-id%s*=%s*[\"']([^\"']+)[\"']")
-      if tag and statement_tags[tag] and id then
-        table.insert(matches, { path = path, row = row, tag = tag, id = id })
+  for _, path in ipairs(rg("package", root, outer .. ".java")) do
+    local lines = source_lines(path)
+    if java_package(lines) == package_name then
+      for _, symbol in ipairs(syntax.java_types(lines)) do
+        if symbol.name == name then
+          table.insert(matches, location(path, symbol, name))
+        end
       end
     end
   end
   return matches
 end
 
-local function choose(locations, prompt)
+local function jump(target)
+  local pos = { line = target.row - 1, character = target.col or 0 }
+  vim.lsp.util.show_document({
+    uri = vim.uri_from_fname(target.path),
+    range = { start = pos, ["end"] = pos },
+  }, "utf-8", { focus = true, reuse_win = true })
+end
+
+local function choose(locations, prompt, action)
   if #locations == 0 then
     return false
   end
-  local function open(location)
-    vim.cmd.edit(vim.fn.fnameescape(location.path))
-    vim.api.nvim_win_set_cursor(0, { location.row, location.col or 0 })
-  end
+  local open = action or jump
   if #locations == 1 then
     open(locations[1])
   else
     vim.ui.select(locations, {
       prompt = prompt,
-      format_item = function(item) return item.label end,
+      format_item = function(item)
+        return item.label
+      end,
     }, function(item)
-      if item then open(item) end
+      if item then
+        open(item)
+      end
     end)
   end
   return true
 end
 
-local function current_context()
-  local path = vim.api.nvim_buf_get_name(0)
-  if path == "" then return nil end
-  local lines = vim.api.nvim_buf_get_lines(0, 0, -1, false)
-  local row = vim.api.nvim_win_get_cursor(0)[1]
-  local ft = vim.bo.filetype
-  local root = maven_root(path)
-  if not root then return nil end
-
-  if ft == "java" then
-    local mapper = parse_java(lines)
-    if not mapper then return nil end
-    return { kind = "java", root = root, mapper = mapper, method = method_at(lines, row), path = path, row = row }
+local function xml_context()
+  if vim.bo.filetype ~= "xml" then
+    return
   end
-  if ft == "xml" then
-    local mapper = parse_xml(lines)
-    if not mapper then return nil end
-    return { kind = "xml", root = root, mapper = mapper, statement = statement_at(lines, row), path = path, row = row }
-  end
-end
-
-local function mapper_method_from_location(location)
-  local uri = location.uri or location.targetUri
-  local range = location.range or location.targetSelectionRange or location.targetRange
-  if not uri or not range then return nil end
-  local path = vim.uri_to_fname(uri)
-  if path:sub(-5) ~= ".java" then return nil end
-  local lines = read_file(path)
-  if not lines then return nil end
-  local mapper = parse_java(lines)
-  local method = method_at(lines, range.start.line + 1)
-  if not mapper or not method then return nil end
-  return { mapper = mapper, method = method }
-end
-
-local function call_site_targets()
-  if vim.bo.filetype ~= "java" then return {} end
   local path = vim.api.nvim_buf_get_name(0)
   local root = path ~= "" and maven_root(path) or nil
-  if not root then return {} end
+  if not root then
+    return
+  end
+  local mapper = parse_xml(vim.api.nvim_buf_get_lines(0, 0, -1, false))
+  if not mapper then
+    return
+  end
+  local attr = symbol_at(mapper.attributes, unpack(vim.api.nvim_win_get_cursor(0)))
+  if attr then
+    return { root = root, namespace = mapper.namespace, path = path, attr = attr }
+  end
+end
 
-  local params = vim.lsp.util.make_position_params(0, "utf-16")
-  local responses = vim.lsp.buf_request_sync(0, "textDocument/definition", params, 800)
-  if not responses then return {} end
+local function mapper_method_from_location(location, encoding)
+  local uri = location.uri or location.targetUri
+  local range = location.range or location.targetSelectionRange or location.targetRange
+  if not uri or not range then
+    return nil
+  end
+  local path = vim.uri_to_fname(uri)
+  if path:sub(-5) ~= ".java" then
+    return nil
+  end
+  local lines = source_lines(path)
+  local mapper = parse_java(lines)
+  local row = range.start.line + 1
+  if not mapper or not lines[row] then
+    return nil
+  end
+  local col = vim.str_byteindex(lines[row], encoding or "utf-16", range.start.character, false)
+  local method = method_at(lines, row, col > 0 and col or nil)
+  if method then
+    return { mapper = mapper, method = method }
+  end
+end
 
+local function call_site_targets(root, result, encoding)
   local targets = {}
-  local seen = {}
-  for _, response in pairs(responses) do
-    local result = response.result
-    if result then
-      local locations = (result.uri or result.targetUri) and { result } or result
-      for _, location in ipairs(locations) do
-        local target = mapper_method_from_location(location)
-        if target then
-          for _, xml in ipairs(xml_for_namespace(root, target.mapper.fqcn)) do
-            for _, statement in ipairs(statement_locations({ xml }, target.method)) do
-              local key = statement.path .. ":" .. statement.row
-              if not seen[key] then
-                seen[key] = true
-                table.insert(targets, statement)
-              end
-            end
-          end
-        end
-      end
+  if type(result) ~= "table" then
+    return targets
+  end
+  local locations = (result.uri or result.targetUri) and { result } or result
+  for _, loc in ipairs(locations) do
+    local target = mapper_method_from_location(loc, encoding)
+    if target then
+      local paths = xml_for_namespace(root, target.mapper.fqcn)
+      vim.list_extend(targets, statement_locations(paths, target.method))
     end
   end
   return targets
 end
 
-local function mapper_target(context, want_statement)
-  if context.kind == "java" then
-    local xmls = xml_for_namespace(context.root, context.mapper.fqcn)
-    if want_statement and context.method then
-      return statement_locations(xmls, context.method)
+local function call_site_implementation(root, fallback)
+  local bufnr, win = vim.api.nvim_get_current_buf(), vim.api.nvim_get_current_win()
+  local client = vim.lsp.get_clients({ bufnr = bufnr, name = "jdtls", method = "textDocument/definition" })[1]
+  if not client then
+    return false
+  end
+  local cursor, tick = vim.api.nvim_win_get_cursor(win), vim.api.nvim_buf_get_changedtick(bufnr)
+  local params = vim.lsp.util.make_position_params(win, client.offset_encoding)
+  return client:request("textDocument/definition", params, function(_, result)
+    if
+      vim.api.nvim_get_current_win() ~= win
+      or vim.api.nvim_get_current_buf() ~= bufnr
+      or vim.api.nvim_buf_get_changedtick(bufnr) ~= tick
+      or not vim.deep_equal(vim.api.nvim_win_get_cursor(win), cursor)
+    then
+      return
     end
-    return vim.tbl_map(function(path) return { path = path, row = 1, label = path } end, xmls)
-  end
-  local javas = java_for_namespace(context.root, context.mapper.namespace)
-  if context.statement then
-    return java_method_locations(javas, context.statement.id)
-  end
-  return vim.tbl_map(function(path) return { path = path, row = 1, label = path } end, javas)
+    local targets = call_site_targets(root, result, client.offset_encoding)
+    if not choose(targets, "MyBatis implementation") and fallback then
+      fallback()
+    end
+  end, bufnr)
 end
 
-function M.definition()
-  local context = current_context()
-  if not context then return false end
-  local target = mapper_target(context, context.kind == "java")
-  if choose(target, "MyBatis definition") then return true end
-  notify(context.kind == "java" and "未找到对应 XML statement" or "未找到对应 Mapper Java", vim.log.levels.WARN)
-  return true
+local function mapper_methods(context)
+  return java_method_locations(java_for_namespace(context.root, context.namespace), context.attr.value)
 end
 
-function M.implementation()
-  local context = current_context()
-  if context then
-    local target = mapper_target(context, context.kind == "java" and context.method ~= nil)
-    if choose(target, "MyBatis implementation") then return true end
-    notify("未找到对应的 MyBatis XML 映射", vim.log.levels.WARN)
-    return true
+local function sql_reference(namespace, value)
+  local prefix, id = value:match("^(.+)%.([^.]+)$")
+  return prefix or namespace, id or value
+end
+
+local function sql_fragments(context)
+  local namespace, id = sql_reference(context.namespace, context.attr.value)
+  if namespace == context.namespace then
+    local matches = statement_locations({ context.path }, id, "sql")
+    if #matches > 0 then
+      return matches
+    end
   end
-  return choose(call_site_targets(), "MyBatis implementation")
+  return statement_locations(xml_for_namespace(context.root, namespace), id, "sql")
 end
 
-function M.usages()
-  local context = current_context()
-  if not context then return false end
-  local id = context.kind == "java" and context.method or (context.statement and context.statement.id)
-  if not id then return false end
-  local xmls = context.kind == "java" and xml_for_namespace(context.root, context.mapper.fqcn) or { context.path }
-  local locations = statement_locations(xmls, id)
-  local escaped = vim.pesc(id)
-  for _, path in ipairs(xmls) do
-    for row, line in ipairs(read_file(path) or {}) do
-      if line:match("<include[^>]-refid%s*=%s*[\"'][^\"']*" .. escaped .. "[\"']") then
-        table.insert(locations, { path = path, row = row, label = path .. ":" .. row .. "  include " .. id })
+local function sql_usage_files(context)
+  local paths = rg(context.namespace, context.root, "*.xml")
+  local buffers = {}
+  for _, buf in ipairs(vim.fn.getbufinfo({ bufloaded = 1 })) do
+    local path = buf.name
+    if vim.startswith(path, context.root .. "/") and path:match("%.xml$") and not path:find("/target/", 1, true) then
+      buffers[path] = buf.bufnr
+      if (buf.changed == 1 or path == context.path) and not vim.tbl_contains(paths, path) then
+        table.insert(paths, path)
       end
     end
   end
-  if choose(locations, "MyBatis usages") then return true end
-  notify("未找到 MyBatis XML 用法", vim.log.levels.WARN)
+  table.sort(paths)
+  return paths, buffers
+end
+
+local function sql_usages(context)
+  local paths, buffers = sql_usage_files(context)
+  local items = {}
+  for _, path in ipairs(paths) do
+    local lines = source_lines(path)
+    local mapper = parse_xml(lines)
+    for _, attr in ipairs(mapper and mapper.attributes or {}) do
+      if attr.tag == "include" and attr.name == "refid" then
+        local namespace, id = sql_reference(mapper.namespace, attr.value)
+        if namespace == context.namespace and id == context.attr.value then
+          table.insert(items, {
+            file = path,
+            buf = buffers[path],
+            line = lines[attr.row],
+            pos = { attr.row, attr.col },
+            end_pos = { attr.row, attr.end_col },
+          })
+        end
+      end
+    end
+  end
+  if #items == 0 then
+    notify("未找到 SQL 片段 " .. context.attr.value .. " 的引用", vim.log.levels.WARN)
+  else
+    require("custom.lsp_references").open({ items = items, cwd = context.root })
+  end
+end
+
+function M.definition()
+  local context = xml_context()
+  if not context then
+    return false
+  end
+  local attr = context.attr
+  local targets
+  if statement_tags[attr.tag] and attr.name == "id" then
+    targets = mapper_methods(context)
+  elseif attr.tag == "include" and attr.name == "refid" then
+    targets = sql_fragments(context)
+  elseif type_attributes[attr.name] and attr.value:match("^[%w_%.]+%.[%w_$]+$") then
+    targets = java_type_locations(context.root, attr.value)
+  else
+    return false
+  end
+  if not choose(targets, "MyBatis definition") then
+    notify("未找到定义 " .. attr.value, vim.log.levels.WARN)
+  end
+  return true
+end
+
+function M.implementation(fallback)
+  if vim.bo.filetype ~= "java" then
+    return false
+  end
+  local path = vim.api.nvim_buf_get_name(0)
+  local root = path ~= "" and maven_root(path) or nil
+  if not root then
+    return false
+  end
+  local kind, method = syntax.java_method_at_cursor()
+  if kind == "call" then
+    return call_site_implementation(root, fallback)
+  end
+  if not method then
+    return false
+  end
+  local mapper = parse_java(vim.api.nvim_buf_get_lines(0, 0, -1, false))
+  if not mapper then
+    return false
+  end
+  return choose(statement_locations(xml_for_namespace(root, mapper.fqcn), method), "MyBatis implementation")
+end
+
+local function java_usages(target)
+  local bufnr = vim.fn.bufadd(target.path)
+  vim.fn.bufload(bufnr)
+  if vim.bo[bufnr].filetype == "" then
+    vim.bo[bufnr].filetype = "java"
+  end
+  local client = vim.lsp.get_clients({ bufnr = bufnr, name = "jdtls", _uninitialized = true })[1]
+  if not client then
+    notify("Java Mapper 未连接 JDTLS，请检查 :LspInfo", vim.log.levels.WARN)
+    return
+  end
+  require("custom.lsp_references").open({
+    target = {
+      bufnr = bufnr,
+      row = target.row,
+      col = target.col,
+      ready = function()
+        return client._services_workspace_ready
+      end,
+    },
+  })
+end
+
+function M.usages()
+  local context = xml_context()
+  if not context or context.attr.name ~= "id" then
+    return false
+  end
+  if context.attr.tag == "sql" then
+    sql_usages(context)
+    return true
+  end
+  if not statement_tags[context.attr.tag] then
+    return false
+  end
+  if not choose(mapper_methods(context), "MyBatis Mapper method", java_usages) then
+    notify("未找到 Mapper 方法 " .. context.attr.value, vim.log.levels.WARN)
+  end
   return true
 end
 
 M._parse_java = parse_java
 M._parse_xml = parse_xml
-M._statement_at = statement_at
 M._method_at = method_at
 M._mapper_method_from_location = mapper_method_from_location
-M._java_methods = java_methods
-M._statement_details = statement_details
+M._java_methods = syntax.java_methods
+M._statement_details = statement_locations
 M._statement_locations = statement_locations
 M._java_method_locations = java_method_locations
 M._choose = choose
@@ -333,5 +455,7 @@ M._maven_root = maven_root
 M._xml_for_namespace = xml_for_namespace
 M._java_for_namespace = java_for_namespace
 M._read_file = read_file
+M._source_lines = source_lines
+M._sql_reference = sql_reference
 
 return M

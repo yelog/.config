@@ -320,10 +320,12 @@ end
 --   require("fzf-lua").lsp_definitions()
 -- end, { desc = 'i18n or LSP definition' })
 map("n", "gD", function()
-  if require("custom.mybatis_navigation").implementation() then
-    return
+  local function implementations()
+    require('snacks').picker.lsp_implementations()
   end
-  require('snacks').picker.lsp_implementations()
+  if not require("custom.mybatis_navigation").implementation(implementations) then
+    implementations()
+  end
 end, { desc = "Goto implementation" })
 vim.keymap.set('n', 'gu', function()
   if require("custom.mybatis_navigation").usages() then

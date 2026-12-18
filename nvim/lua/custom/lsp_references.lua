@@ -173,10 +173,54 @@ function M.install_matcher(picker)
   end
 end
 
+local function references_at(target, opts, ctx)
+  local source = require("snacks.picker.source.lsp")
+  local document = vim.lsp.util.make_text_document_params(target.bufnr)
+  local line = vim.api.nvim_buf_get_lines(target.bufnr, target.row - 1, target.row, false)[1]
+  return function(emit)
+    local deadline = vim.uv.now() + 120000
+    while target.ready and not target.ready() do
+      if vim.uv.now() >= deadline then
+        return ctx.async:schedule(function()
+          vim.notify("Timed out waiting for the language server", vim.log.levels.WARN)
+        end)
+      end
+      ctx.async:sleep(150)
+    end
+    source.request(target.bufnr, "textDocument/references", function(client)
+      return {
+        textDocument = document,
+        position = { line = target.row - 1, character = vim.str_utfindex(line, client.offset_encoding, target.col) },
+        context = { includeDeclaration = opts.include_declaration },
+      }
+    end, function(client, result)
+      for _, loc in ipairs(vim.lsp.util.locations_to_items(result, client.offset_encoding)) do
+        local item = {
+          file = loc.filename,
+          line = loc.text,
+          pos = { loc.lnum, loc.col - 1 },
+          end_pos = { loc.end_lnum, loc.end_col - 1 },
+        }
+        if ctx.filter:match(item) then
+          emit(item)
+        end
+      end
+    end)
+  end
+end
+
 ---@type snacks.picker.finder
 function M.finder(opts, ctx)
   M.install_matcher(ctx.picker)
-  local finder = require("snacks.picker.source.lsp").references(opts, ctx)
+  if opts.items then
+    local items = ctx.filter:filter(opts.items)
+    for _, item in ipairs(items) do
+      M.prepare_item(item, ctx:cwd())
+    end
+    return items
+  end
+  local finder = opts.reference_target and references_at(opts.reference_target, opts, ctx)
+    or require("snacks.picker.source.lsp").references(opts, ctx)
   return function(emit)
     finder(function(item)
       M.prepare_item(item, ctx:cwd())
@@ -185,12 +229,14 @@ function M.finder(opts, ctx)
   end
 end
 
----@param options? { cwd?: string }
+---@param options? { cwd?: string, items?: snacks.picker.Item[], target?: { bufnr: integer, row: integer, col: integer, ready?: fun(): boolean } }
 function M.open(options)
   options = options or {}
   local cwd = options.cwd or vim.fs.root(0, ".git") or vim.fn.getcwd(0)
   return Snacks.picker.lsp_references({
     cwd = cwd,
+    items = options.items,
+    reference_target = options.target,
     include_declaration = false,
     include_current = true,
     auto_confirm = true,
