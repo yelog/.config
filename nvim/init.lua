@@ -48,6 +48,9 @@ end
 
 require("lazy").setup({
   spec = get_plugin_specs(),
+  pkg = {
+    sources = { "lazy", "rockspec" },
+  },
   dev = {
     path = "~/workspace/vi"
   },
