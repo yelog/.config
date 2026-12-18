@@ -163,4 +163,97 @@ function M.format(item, picker)
   return ret
 end
 
+local function recent_or_project_files(opts, ctx)
+  local recent = require("snacks.picker.source.recent").files(opts, ctx)
+  local files = require("snacks.picker.source.files").files(opts, ctx)
+  return function(emit)
+    recent(emit)
+    if ctx.picker:empty() then
+      files(emit)
+    end
+  end
+end
+
+local function scoped_files(display_root)
+  return function(opts, ctx)
+    local files = require("snacks.picker.source.files").files(opts, ctx)
+    return function(emit)
+      return files(function(item)
+        local absolute = Snacks.picker.util.path(item) or item.file or item.text
+        absolute = vim.fs.normalize(absolute, { expand_env = false })
+        local path = vim.fs.relpath(display_root, absolute)
+        if path then
+          item.text, item.file, item.cwd = path, path, display_root
+        end
+        emit(item)
+      end)
+    end
+  end
+end
+
+---Open the project file search with optional live query and Yazi scope.
+---@param options? { query?: string, cwd?: string, context?: table, win?: table, actions?: table, confirm?: fun(picker: snacks.Picker, item?: snacks.picker.Item, action?: table) }
+function M.open(options)
+  options = options or {}
+  local context = options.context
+  local cwd = options.cwd or vim.fs.root(0, ".git") or vim.fn.getcwd(0)
+  local current_file = vim.api.nvim_buf_get_name(0)
+  local opts = {
+    cwd = cwd,
+    pattern = options.query,
+    hidden = true,
+    on_show = picker_git.attach,
+    format = M.format,
+    matcher = {
+      on_match = M.on_match,
+    },
+    win = options.win,
+    actions = options.actions,
+    confirm = options.confirm,
+    _panel_switch_context = context,
+  }
+
+  if context and context.scope then
+    local scope = vim.fs.normalize(context.scope, { expand_env = false })
+    local stat = vim.uv.fs_stat(scope)
+    local is_dir = stat and stat.type == "directory"
+    local normalized_cwd = vim.fs.normalize(cwd)
+    local display_root = normalized_cwd
+    if not vim.startswith(scope, normalized_cwd .. "/") then
+      display_root = is_dir and scope or vim.fs.dirname(scope)
+    end
+    if not stat then
+      opts.finder = function()
+        return {}
+      end
+    elseif not is_dir then
+      local path = vim.fs.relpath(display_root, scope) or scope
+      opts.finder = function()
+        return {
+          { file = path, text = path, cwd = display_root },
+        }
+      end
+    else
+      opts.finder = { scoped_files(display_root) }
+      opts.dirs = { scope }
+    end
+    return Snacks.picker.files(opts)
+  end
+
+  opts.finder = { recent_or_project_files, "files" }
+  opts.filter = {
+    cwd = true,
+    transform = function(_, filter)
+      filter.source_id = filter:is_empty() and 1 or 2
+    end,
+  }
+  opts.transform = function(item, ctx)
+    if not item.recent then return end
+    local path = vim.fs.relpath(ctx:cwd(), item.file)
+    if not path or item.file == current_file then return false end
+    item.text, item.file, item.cwd = path, path, ctx:cwd()
+  end
+  return Snacks.picker.files(opts)
+end
+
 return M

@@ -35,6 +35,7 @@ function M.attach(buf)
   local app = terminal_app(buf)
   if not app then return end
 
+  require("custom.panel_switch").attach_terminal(buf, vim.bo[buf].filetype)
   vim.keymap.set("t", "<D-C-f>", M.toggle_maximize,
     { buffer = buf, desc = "Toggle " .. app.name .. " pane maximize" })
   local channel = vim.bo[buf].channel

@@ -278,58 +278,19 @@ local function sanitize(q)
   return q
 end
 
-local function recent_or_project_files(opts, ctx)
-  local recent = require("snacks.picker.source.recent").files(opts, ctx)
-  local files = require("snacks.picker.source.files").files(opts, ctx)
-  return function(emit)
-    recent(emit)
-    if ctx.picker:empty() then
-      files(emit)
-    end
-  end
-end
-
-local function open_files_with_optional_query()
-  local mode = vim.fn.mode()
-  local query
-
-  if mode == "v" or mode == "V" or mode == "\22" then
-    query = sanitize(get_current_visual_selection())
-    -- 可选：退出可视高亮（不影响已拿到的 query）
-    vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<Esc>", true, false, true), "nx", false)
-  end
-
-  local current_file = vim.api.nvim_buf_get_name(0)
-  Snacks.picker.files({
-    cwd = vim.fs.root(0, ".git") or vim.fn.getcwd(0),
-    pattern = query,
-    hidden = true,
-    finder = { recent_or_project_files, "files" },
-    filter = {
-      cwd = true,
-      transform = function(_, filter)
-        filter.source_id = filter:is_empty() and 1 or 2
-      end,
-    },
-    transform = function(item, ctx)
-      if not item.recent then return end
-      local path = vim.fs.relpath(ctx:cwd(), item.file)
-      if not path or item.file == current_file then return false end
-      item.text, item.file, item.cwd = path, path, ctx:cwd()
-    end,
-    on_show = require("custom.picker_git").attach,
-    format = require("custom.file_picker").format,
-    matcher = {
-      on_match = require("custom.file_picker").on_match,
-    },
-  })
-end
-
 -- Normal：正常打开
-map("n", "<D-S-O>", open_files_with_optional_query, { desc = "Search file (Snacks)" })
+map("n", "<D-S-O>", function()
+  require("custom.panel_switch").switch("files")
+end, { desc = "Search file (Snacks)" })
 -- Visual：带选区作为初始查询
-map("x", "<D-S-O>", open_files_with_optional_query, { desc = "Search file with selection (Snacks)" })
-map("n", "<leader>ff", open_files_with_optional_query, { desc = "Search file" })
+map("x", "<D-S-O>", function()
+  local query = sanitize(get_current_visual_selection())
+  vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<Esc>", true, false, true), "nx", false)
+  require("custom.panel_switch").open("files", { query = query })
+end, { desc = "Search file with selection (Snacks)" })
+map("n", "<leader>ff", function()
+  require("custom.panel_switch").switch("files")
+end, { desc = "Search file" })
 map("n", "<leader>fb", function() require("fzf-lua").buffers() end, { desc = "Search buffers" })
 
 map("n", "gd", function()
@@ -381,16 +342,17 @@ map("n", "<leader>fm", function() require("fzf-lua").marks() end, { desc = "Sear
 map("n", "<leader>fh", function()
   require("snacks").picker.recent({ filter = { cwd = true } })
 end, { desc = "Search history" })
-map("n", "<D-e>", function()
-  require("snacks").picker.recent({ filter = { cwd = true } })
-end, { desc = "Search history" })
 map("n", "<leader>f;", function() require("fzf-lua").builtin() end, { desc = "Search builtin" })
-map("n", "<leader>fs", function() require("custom.project_search").open() end, { desc = "Search word" })
-map("n", "<D-S-F>", function() require("custom.project_search").open() end, { desc = "Search word" })
+map("n", "<leader>fs", function()
+  require("custom.panel_switch").switch("grep")
+end, { desc = "Search word" })
+map("n", "<D-S-F>", function()
+  require("custom.panel_switch").switch("grep")
+end, { desc = "Search word" })
 map("x", "<D-S-F>", function()
   local query = sanitize(get_current_visual_selection())
   vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<Esc>", true, false, true), "nx", false)
-  require("custom.project_search").open({ search = query })
+  require("custom.panel_switch").open("grep", { query = query })
 end, { desc = "Search word (visual)" })
 
 -- aerial
@@ -403,9 +365,8 @@ map("n", "<leader>bo", function() Snacks.bufdelete.other() end, { desc = "Close 
 
 -- yazi
 map("n", "<D-e>", function()
-  require("custom.yazi_search").toggle()
+  require("custom.panel_switch").switch("yazi")
 end, { desc = "Toggle Yazi" })
-map("t", "<D-e>", "<C-e>", { desc = "Quit Yazi" })
 map("n", "<leader>te", "<cmd>Neotree left toggle<cr>", { desc = "Toggle Neo-tree" })
 
 -- toggleterm

@@ -75,6 +75,34 @@ When `igit.nvim` and an IGit executable with the `directory-history` capability 
 real file and directory histories, verifies their arguments and project cwd, and confirms closing IGit returns
 to Yazi with terminal input restored; otherwise the history checks print a skip reason.
 
+## Panel switching
+
+Cmd+Shift+O (Files), Cmd+Shift+F (Find in Files), Cmd+E (Yazi), Cmd+D (LazyDB), and Cmd+G (IGit) work from
+each panel as well as from editor buffers. Search picker shortcuts work from the input, result list, and preview
+windows, including while the input is in Insert mode.
+
+Switching between Files and Find in Files carries the exact live input text, including leading and trailing
+spaces, Unicode text, and queries with no results, together with the picker's working directory. When a search
+starts from Yazi, Files and Find in Files keep the Yazi scope; Yazi's own Cmd+Shift+F still searches the focused
+file or directory. A search opened above Yazi returns to the same Yazi window on Esc or Cmd+E. Switching from a
+Yazi-scoped search to LazyDB or IGit hides Yazi, and Cmd+E restores the same session and terminal input mode.
+
+Repeating a search shortcut focuses its input window. In Yazi, Cmd+E keeps its close behavior. In LazyDB and IGit,
+the active panel's shortcut hides the pane and preserves its session.
+
+Standalone Kitty overlays keep their existing Cmd+Shift+F LazyDB maximize behavior. Embedded LazyDB inside Neovim
+also carries the host window's `IS_NVIM` marker, so `kitty/kitty.conf` routes Cmd+Shift+F back to Neovim to switch
+panels; reload Kitty configuration after updating it.
+
+```sh
+nvim --headless -u NONE -i NONE -n -l tests/panel_switch_spec.lua
+nvim --headless -u NONE -i NONE -n -l tests/file_picker_spec.lua
+```
+
+`panel_switch_spec.lua` covers picker key configuration, exact query/cwd/context handoff, same-panel focus,
+Yazi cancellation and session hiding, and buffer-local terminal mappings. `file_picker_spec.lua` also verifies
+Yazi single-file, directory, out-of-project, and vanished scopes.
+
 ## Prerequisites
 
 - JDK 25 or newer to run jdtls and the Spring language server. Discovery uses an installed SDKMAN JDK automatically, including `25.0.2-amzn` on this machine. Set `NVIM_JAVA_HOME` or `JAVA_HOME_25` to select another compatible language-server JDK. An incompatible `NVIM_JAVA_HOME` produces an explicit error and prevents either server from launching on the project's JVM.

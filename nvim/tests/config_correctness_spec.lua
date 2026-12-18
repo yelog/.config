@@ -17,6 +17,8 @@ local function assert_not_contains(text, needle, message)
 end
 
 local keymaps = read("lua/key-map.lua")
+local file_picker = read("lua/custom/file_picker.lua")
+local panel_switch = read("lua/custom/panel_switch.lua")
 local markdown = read("lua/plugins/style/markdown.lua")
 local copilot = read("lua/plugins/complete/copilot.lua")
 local lsp = read("lua/plugins/lsp/lsp.lua")
@@ -76,16 +78,18 @@ assert_contains(lsp, "vim.lsp.enable('yamlls')", "Neovim should enable the YAML 
 
 assert_contains(snacks, '{ "<leader>bS"', "Scratch selection should use the Buffer namespace")
 assert_not_contains(snacks, '{ "<leader>S"', "Scratch selection should not replace the save mapping")
-assert_contains(keymaps, "Snacks.picker.files({", "File search should use Snacks' path-aware highlighter")
-assert_contains(keymaps, 'cwd = vim.fs.root(0, ".git") or vim.fn.getcwd(0)',
+assert_contains(file_picker, "Snacks.picker.files(opts)", "File search should use Snacks' path-aware highlighter")
+assert_contains(file_picker, 'cwd = options.cwd or vim.fs.root(0, ".git") or vim.fn.getcwd(0)',
   "File search should stay at the Git project root instead of a nested Rooter directory")
-assert_contains(keymaps, 'on_show = require("custom.picker_git").attach',
+assert_contains(file_picker, 'on_show = picker_git.attach',
   "File search should initialize Git highlighting when the picker opens")
-assert_contains(keymaps, 'format = require("custom.file_picker").format',
+assert_contains(file_picker, 'format = M.format',
   "File search should map path matches onto its filename-first display")
-assert_contains(keymaps, 'on_match = require("custom.file_picker").on_match',
+assert_contains(file_picker, 'on_match = M.on_match',
   "File search should prioritize high-quality filename matches")
-assert_contains(keymaps, "pattern = query", "Visual file search should preserve the selected initial query")
+assert_contains(file_picker, "pattern = options.query", "File search should preserve its initial query")
+assert_contains(panel_switch, "M.configure_picker", "Search pickers should install panel shortcuts")
+assert_contains(panel_switch, "M.attach_terminal", "Terminal panels should install buffer-local shortcuts")
 assert_not_contains(fzf_lua, 'formatter = "path.dirname_first"',
   "fzf-lua should not override the file layout owned by Snacks")
 assert_not_contains(base, "noremap <LEADER>sw", "Snacks should be the sole wrap toggle")

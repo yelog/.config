@@ -6,12 +6,9 @@ return {
     {
       "<D-g>",
       function()
-        local igit = require("igit")
-        if not igit.close() then
-          igit.open()
-        end
+        require("custom.panel_switch").switch("igit")
       end,
-      mode = { "n", "t" },
+      mode = "n",
       desc = "Toggle IGit",
     },
     {

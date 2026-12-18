@@ -147,6 +147,47 @@ assert(vim.deep_equal(vim.fn.sort(results()), project_files), "no usable history
 assert(vim.deep_equal(results("unseen"), { "src/.unseen.txt" }), "search should still filter the fallback list")
 assert(vim.deep_equal(vim.fn.sort(results("")), project_files), "clearing should restore the fallback list")
 picker:close()
+
+vim.fn.writefile({ "backup" }, root .. "src/recent.txt.bak")
+local project_root = root:gsub("/$", "")
+local function scoped_results(scope, query)
+  local scoped_picker = file_picker.open({
+    cwd = project_root,
+    query = query or "",
+    context = { origin = "yazi", yazi_buffer = 0, scope = scope },
+  })
+  assert(scoped_picker, "scoped file picker should open")
+  assert(vim.wait(3000, function()
+    return scoped_picker.shown and not scoped_picker:is_active()
+  end), "scoped file picker did not settle")
+  local texts = vim.tbl_map(function(item) return item.text end, scoped_picker:items())
+  table.sort(texts)
+  return texts, scoped_picker
+end
+
+local file_items, scoped_picker = scoped_results(root .. "src/recent.txt")
+assert(vim.deep_equal(file_items, { "src/recent.txt" }),
+  "single-file scope should return only the exact focused file")
+assert(Snacks.picker.util.path(scoped_picker:items()[1]) == vim.fs.normalize(root .. "src/recent.txt"),
+  "single-file scope should keep the real path for opening")
+scoped_picker:close()
+
+local dir_items, scoped_dir_picker = scoped_results(root .. "src")
+assert(vim.deep_equal(dir_items, { "src/.unseen.txt", "src/recent.txt", "src/recent.txt.bak" }),
+  "directory scope should return only files under the focused directory")
+scoped_dir_picker:close()
+
+local outside_items, outside_picker = scoped_results(root .. "../other.txt")
+assert(vim.deep_equal(outside_items, { "other.txt" }),
+  "file scope outside the project should still resolve to the focused file")
+assert(Snacks.picker.util.path(outside_picker:items()[1]) == vim.fs.normalize(root .. "../other.txt"),
+  "file scope outside the project should keep the real path for opening")
+outside_picker:close()
+
+local missing_items, missing_picker = scoped_results(root .. "src/missing.txt")
+assert(vim.deep_equal(missing_items, {}), "a vanished scope should not widen to sibling files")
+missing_picker:close()
+
 vim.fn.delete(tmp, "rf")
 
 print("file-picker-tests: ok")

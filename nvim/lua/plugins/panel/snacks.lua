@@ -1,3 +1,5 @@
+local panel_switch = require("custom.panel_switch")
+
 return {
   "folke/snacks.nvim",
   priority = 1000,
@@ -14,7 +16,8 @@ return {
         },
       },
       sources = {
-        grep = require("custom.project_search").source(),
+        files = panel_switch.configure_picker({}, "files"),
+        grep = panel_switch.configure_picker(require("custom.project_search").source(), "grep"),
       },
     },
     bigfile = { enabled = true },

@@ -105,12 +105,27 @@ local function hide_session(session)
   return true
 end
 
-local function confirm_result(session, picker, item, action)
+function M.hide(buffer)
+  local session = sessions[buffer]
+  if not session then
+    return false
+  end
+  clear_pending(session)
+  stop_resume_timer(session)
+  if session.return_autocmd then
+    pcall(vim.api.nvim_del_autocmd, session.return_autocmd)
+    session.return_autocmd = nil
+  end
+  return hide_session(session)
+end
+
+function M.confirm_result(buffer, picker, item, action)
   picker:norm(function()
     local ok, err = pcall(function()
       local items = picker:selected({ fallback = true })
       require("snacks.picker.actions").jump(picker, item, action)
-      if #items > 0 then
+      local session = sessions[buffer]
+      if #items > 0 and session then
         hide_session(session)
       end
     end)
@@ -153,9 +168,14 @@ function M.open_search(session, path)
   local ok, err = pcall(function()
     require("custom.project_search").open({
       dirs = { path },
+      _panel_switch_context = {
+        origin = "yazi",
+        yazi_buffer = session.buffer,
+        scope = path,
+      },
       win = { input = { keys = { ["<Esc>"] = { "cancel", mode = { "n", "i" } } } } },
       confirm = function(picker, item, action)
-        confirm_result(session, picker, item, action)
+        M.confirm_result(session.buffer, picker, item, action)
       end,
     })
   end)
@@ -373,6 +393,7 @@ function M.restore(buffer)
     return false
   end
   pcall(vim.cmd.startinsert)
+  resume_terminal(candidate)
   return true
 end
 

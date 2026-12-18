@@ -306,6 +306,22 @@ local ok, err = xpcall(function()
   assert(#notifications == 0, "closing Yazi while waiting must cancel the timer")
 
   reset_sessions()
+  notifications = {}
+  local hidden_session = new_session("hide-session", { timeout = 25 })
+  trigger(hidden_session)
+  local hidden_request = last_request(hidden_session)
+  local opened_before_hide = #opened
+  assert(yazi_search.hide(hidden_session.buffer) == true, "hide should hide the Yazi session")
+  assert(vim.api.nvim_win_get_config(hidden_session.window).hide == true,
+    "hidden Yazi window should be marked hidden")
+  reply(hidden_session.yazi_id, hidden_request, folder)
+  assert(#opened == opened_before_hide, "hiding Yazi must cancel the pending search request")
+  vim.wait(80, function() return false end, 10)
+  assert(#notifications == 0, "cancelled pending request must not time out")
+  assert(yazi_search.hide(999999) == false, "hiding an unknown buffer should be harmless")
+  assert(yazi_search.restore(hidden_session.buffer) == true, "hidden session should still restore")
+
+  reset_sessions()
   local scoped = new_session("confirm-session")
   search_path(scoped, folder)
   local options = opened[#opened]

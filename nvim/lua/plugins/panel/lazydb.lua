@@ -22,9 +22,9 @@ return {
     {
       "<D-d>",
       function()
-        require("lazydb").toggle()
+        require("custom.panel_switch").switch("lazydb")
       end,
-      mode = { "n", "t" },
+      mode = "n",
       desc = "Toggle LazyDB",
     },
   },

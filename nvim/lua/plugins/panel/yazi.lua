@@ -39,6 +39,7 @@ return {
     forwarded_dds_events = { "nvim-cycle-buffer", yazi_search.event_kind },
     set_keymappings_function = function(buffer, _, context)
       yazi_search.attach(buffer, context)
+      require("custom.panel_switch").attach_yazi(buffer)
     end,
   },
   -- 👇 if you use `open_for_directories=true`, this is recommended
