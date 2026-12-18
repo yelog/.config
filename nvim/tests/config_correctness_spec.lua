@@ -18,6 +18,7 @@ end
 
 local keymaps = read("lua/key-map.lua")
 local file_picker = read("lua/custom/file_picker.lua")
+local lsp_references = read("lua/custom/lsp_references.lua")
 local panel_switch = read("lua/custom/panel_switch.lua")
 local markdown = read("lua/plugins/style/markdown.lua")
 local copilot = read("lua/plugins/complete/copilot.lua")
@@ -85,9 +86,31 @@ assert_contains(file_picker, 'on_show = picker_git.attach',
   "File search should initialize Git highlighting when the picker opens")
 assert_contains(file_picker, 'format = M.format',
   "File search should map path matches onto its filename-first display")
+assert_contains(file_picker, "function M.format_path",
+  "File search should expose its filename-first renderer for reuse")
 assert_contains(file_picker, 'on_match = M.on_match',
   "File search should prioritize high-quality filename matches")
 assert_contains(file_picker, "pattern = options.query", "File search should preserve its initial query")
+assert_contains(keymaps, 'require("custom.lsp_references").open()',
+  "gu should open the Snacks usage picker")
+assert_not_contains(keymaps, 'require("fzf-lua").lsp_references',
+  "gu should not use fzf-lua for LSP references")
+assert_contains(lsp_references, "Snacks.picker.lsp_references",
+  "Usage search should use Snacks' LSP references source")
+assert_contains(lsp_references, "include_declaration = false",
+  "Usage search should exclude declarations")
+assert_contains(lsp_references, "include_current = true",
+  "Usage search should keep the current location")
+assert_contains(lsp_references, "auto_confirm = true",
+  "Usage search should jump directly when only one result remains")
+assert_contains(lsp_references, "tagstack = true",
+  "Usage search should preserve the tag stack when jumping")
+assert_contains(lsp_references, "reuse_win = true",
+  "Usage search should reuse a window already showing the target file")
+assert_contains(lsp_references, "on_show = picker_git.attach",
+  "Usage search should initialize Git highlighting when the picker opens")
+assert_contains(lsp_references, "format = M.format",
+  "Usage search should reuse the filename-first path renderer")
 assert_contains(panel_switch, "M.configure_picker", "Search pickers should install panel shortcuts")
 assert_contains(panel_switch, "M.attach_terminal", "Terminal panels should install buffer-local shortcuts")
 assert_not_contains(fzf_lua, 'formatter = "path.dirname_first"',
