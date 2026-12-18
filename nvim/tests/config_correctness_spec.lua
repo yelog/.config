@@ -93,6 +93,10 @@ assert_contains(file_picker, 'on_match = M.on_match',
 assert_contains(file_picker, "pattern = options.query", "File search should preserve its initial query")
 assert_contains(keymaps, 'require("custom.lsp_references").open()',
   "gu should open the Snacks usage picker")
+assert_contains(keymaps, 'require("custom.lsp_definitions").open()',
+  "gd should use definition with Java declaration fallback")
+assert_contains(keymaps, "require('snacks').picker.lsp_implementations()",
+  "gD should open LSP implementations")
 assert_not_contains(keymaps, 'require("fzf-lua").lsp_references',
   "gu should not use fzf-lua for LSP references")
 assert_contains(lsp_references, "Snacks.picker.lsp_references",

@@ -306,7 +306,7 @@ map("n", "gd", function()
   if require("custom.spring_property_navigation").definition() then
     return
   end
-  require('snacks').picker.lsp_definitions()
+  require("custom.lsp_definitions").open()
 end
 , { desc = "goto definition" }) --use telescope instead
 -- map("n", "gd", function() require("fzf-lua").lsp_definitions() end, { desc = "Goto definition" })
