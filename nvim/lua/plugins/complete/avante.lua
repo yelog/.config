@@ -6,8 +6,8 @@ return {
   version = false, -- set this if you want to always pull the latest change
   opts = {
     ---@alias Provider "claude" | "openai" | "azure" | "gemini" | "cohere" | "copilot" | string
-    provider = "xrouter", -- OpenCode Go: deepseek-v4-flash
-    auto_suggestions_provider = "xrouter", -- Since auto-suggestions are a high-frequency operation and therefore expensive, it is recommended to specify an inexpensive provider or even a free provider: copilot
+    provider = "magpie", -- OpenCode Go: deepseek-v4-flash
+    auto_suggestions_provider = "magpie", -- Since auto-suggestions are a high-frequency operation and therefore expensive, it is recommended to specify an inexpensive provider or even a free provider: copilot
     providers = {
       copilot = {
         endpoint = "https://api.githubcopilot.com/",
@@ -57,11 +57,11 @@ return {
         -- model = 'deepseek/deepseek-r1',
         model = "anthropic/claude-3.7-sonnet",
       },
-      xrouter = {
+      magpie = {
         __inherited_from = "openai",
-        endpoint = "https://xrouter.uk/v1",
-        api_key_name = "X_ROUTER_KEY",
-        model = "gpt-6-luna",
+        endpoint = "http://127.0.0.1:3425/v1",
+        api_key_name = "MAGPIE_KEY",
+        model = "group/smart-split",
       },
     },
     ---Specify the special dual_boost mode
