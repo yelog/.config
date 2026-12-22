@@ -13,6 +13,11 @@ return {
           source = "if_many",
           prefix = "●",
         },
+        float = {
+          border = "rounded",
+          source = "if_many",
+          focusable = true,
+        },
         signs = {
           severity = { min = vim.diagnostic.severity.WARN },
         },
