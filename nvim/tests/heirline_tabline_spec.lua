@@ -132,4 +132,29 @@ assert(relative_path[2].hl(path_context).fg == "#123456",
   "statusline filenames must read the current Igit highlight instead of a cached color")
 highlights.IgitHunkChange.fg = "#0099FF"
 
+local git_component
+for _, component in ipairs(captured_setup.statusline) do
+  if type(component) == "table" and type(component.on_click) == "table"
+      and component.on_click.name == "heirline_git" then
+    git_component = component
+  end
+end
+assert(git_component, "statusline should expose the Git component click handler")
+local lazygit_calls = 0
+local original_snacks = rawget(_G, "Snacks")
+local original_defer_fn = vim.defer_fn
+local original_cmd = vim.cmd
+vim.defer_fn = function(callback) callback() end
+vim.cmd = function(command)
+  if command == "LazyGit" then error("statusline should not invoke :LazyGit directly") end
+  return original_cmd(command)
+end
+_G.Snacks = { lazygit = function() lazygit_calls = lazygit_calls + 1 end }
+local ok, err = pcall(git_component.on_click.callback)
+vim.defer_fn = original_defer_fn
+vim.cmd = original_cmd
+_G.Snacks = original_snacks
+assert(ok, err)
+assert(lazygit_calls == 1, "statusline clicks should open LazyGit through Snacks")
+
 print("heirline-tabline-tests: ok")

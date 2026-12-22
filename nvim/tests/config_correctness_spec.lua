@@ -23,6 +23,8 @@ local panel_switch = read("lua/custom/panel_switch.lua")
 local markdown = read("lua/plugins/style/markdown.lua")
 local copilot = read("lua/plugins/complete/copilot.lua")
 local lsp = read("lua/plugins/lsp/lsp.lua")
+local blink = read("lua/plugins/lsp/cmp.lua")
+local statusline = read("lua/plugins/panel/status-line.lua")
 local snacks = read("lua/plugins/panel/snacks.lua")
 local fzf_lua = read("lua/plugins/panel/fzf-lua.lua")
 local grug_far = read("lua/plugins/grug-far.lua")
@@ -99,6 +101,31 @@ assert_contains(keymaps, "require('snacks').picker.lsp_implementations()",
   "gD should open LSP implementations")
 assert_not_contains(keymaps, 'require("fzf-lua").lsp_references',
   "gu should not use fzf-lua for LSP references")
+assert_not_contains(keymaps, 'require("fzf-lua").buffers()',
+  "buffer search should use Snacks")
+assert_not_contains(keymaps, 'require("fzf-lua").keymaps()',
+  "keymap search should use Snacks")
+assert_not_contains(keymaps, 'require("fzf-lua").tags()',
+  "tag search should use Snacks")
+assert_not_contains(keymaps, 'require("fzf-lua").marks()',
+  "mark search should use Snacks")
+assert_not_contains(keymaps, 'require("fzf-lua").builtin()',
+  "picker search should use Snacks")
+assert_not_contains(keymaps, 'require("fzf-lua").lsp_document_symbols()',
+  "document symbol search should use Snacks")
+assert_not_contains(keymaps, 'require("fzf-lua").treesitter()',
+  "Tree-sitter symbol search should use Snacks")
+assert_contains(keymaps, 'Snacks.picker.buffers()', "buffer search should use Snacks")
+assert_contains(keymaps, 'Snacks.picker.keymaps()', "keymap search should use Snacks")
+assert_contains(keymaps, 'Snacks.picker.tags()', "tag search should use Snacks")
+assert_contains(keymaps, 'Snacks.picker.marks()', "mark search should use Snacks")
+assert_contains(keymaps, 'Snacks.picker.pickers()', "picker search should use Snacks")
+assert_contains(keymaps, 'Snacks.picker.lsp_symbols({\n        filter = { default = true, lua = true },',
+  "document symbol search should show all Snacks symbol kinds")
+assert_contains(keymaps, 'Snacks.picker.treesitter({\n        filter = { default = true },',
+  "Tree-sitter symbol search should show all Snacks symbol kinds")
+assert_contains(keymaps, 'require("kulala").search()',
+  "HTTP buffers should keep using Kulala for request search")
 assert_contains(lsp_references, "Snacks.picker.lsp_references",
   "Usage search should use Snacks' LSP references source")
 assert_contains(lsp_references, "include_declaration = false",
@@ -124,7 +151,29 @@ assert_contains(keymaps, '{ "<leader>x", group = "Tasks" }', "Which-Key should e
 
 assert_contains(snacks, "notifier = {\n      enabled = true", "Snacks should own vim.notify")
 assert_contains(snacks, "indent = { enabled = true }", "Snacks should own indent guides")
+assert_contains(snacks, 'i_esc = {\n            "<esc>",\n            { "cmp_close", "cancel" },',
+  "Snacks input should cancel with one Esc in insert mode")
 assert_contains(noice, "notify = { enabled = false }", "Noice should not compete with Snacks for vim.notify")
+assert_contains(noice, "lsp_doc_border = true", "Noice LSP documentation should use the shared rounded border")
+assert_contains(blink, 'documentation = {\n          auto_show = true,\n          auto_show_delay_ms = 500,\n          window = { border = "rounded" },',
+  "Blink completion documentation should use the shared rounded border")
+assert_contains(lsp, 'float = {\n          border = "rounded",\n          source = "if_many",\n          focusable = true,\n        },',
+  "Diagnostic floats should use the shared rounded border")
+assert_contains(statusline, "Snacks.lazygit()", "Statusline clicks should open the Snacks LazyGit terminal")
+assert_not_contains(statusline, 'vim.cmd("LazyGit")',
+  "Statusline clicks should not open a separate LazyGit implementation")
+local i18n_spec = dofile(config_root .. "/lua/plugins/lsp/i18n.lua")
+local original_i18n = package.loaded["i18n"]
+local captured_i18n
+package.loaded["i18n"] = {
+  setup = function(opts) captured_i18n = opts end,
+}
+i18n_spec.config()
+package.loaded["i18n"] = original_i18n
+assert(captured_i18n and captured_i18n.usage.popup_type == "snacks",
+  "i18n usage search should use Snacks")
+assert(captured_i18n and captured_i18n.i18n_keys.popup_type == "snacks",
+  "i18n key search should use Snacks")
 assert_contains(noice, 'view = "mini"', "Noice messages should use an auto-hiding mini view")
 assert_contains(noice, 'view_error = "mini"', "Errors should not create persistent Noice popup windows")
 assert_contains(noice, 'timeout = 2000', "Noice mini messages should auto-hide quickly")

@@ -1,4 +1,7 @@
-package.path = "/Users/yelog/.config/nvim/lua/?.lua;" .. package.path
+-- Run with: nvim --headless -u NONE -i NONE -l nvim/tests/mybatis_diagnostics_spec.lua
+local config = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h")
+vim.opt.runtimepath:prepend(config)
+vim.opt.runtimepath:prepend(vim.fn.stdpath("data") .. "/site")
 
 local diagnostics = require("custom.mybatis_diagnostics")
 local navigation = require("custom.mybatis_navigation")
@@ -252,6 +255,21 @@ vim.fn.writefile({
 }, mapper_c)
 diagnostics.refresh_xml(mapper_b_buf)
 assert_equal(#xml_diagnostics(mapper_b_buf), 1, "disk changes should invalidate cached XML analysis")
+-- Discarding the unsaved definition must refresh other open mapper buffers.
+vim.cmd.edit(vim.fn.fnameescape(mapper_c))
+local mapper_c_buf = vim.api.nvim_get_current_buf()
+vim.bo.filetype = "xml"
+vim.api.nvim_exec_autocmds("FileType", { buffer = mapper_c_buf, modeline = false })
+vim.api.nvim_buf_set_lines(mapper_c_buf, 1, 1, false, { '  <sql id="late">id</sql>' })
+vim.api.nvim_exec_autocmds("TextChanged", { buffer = mapper_c_buf, modeline = false })
+assert_equal(#xml_diagnostics(mapper_b_buf), 0, "unsaved definition resolves another mapper's include")
+vim.cmd("new")
+vim.api.nvim_buf_delete(mapper_c_buf, { force = true, unload = true })
+assert(vim.wait(1000, function()
+  return #xml_diagnostics(mapper_b_buf) == 1
+end), "discarding the unsaved definition must restore the unresolved include diagnostic")
+assert_equal(xml_diagnostics(mapper_b_buf)[1].code, "unresolved-mybatis-include")
+
 vim.fn.delete(xml_root, "rf")
 
 print("mybatis-diagnostics-tests: ok")
