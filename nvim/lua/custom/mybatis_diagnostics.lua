@@ -443,6 +443,20 @@ function M.setup()
           M.refresh_xml(buffer)
         end,
       })
+      vim.api.nvim_create_autocmd("BufUnload", {
+        group = buffer_group,
+        buffer = buffer,
+        callback = function()
+          if not vim.bo[buffer].modified then
+            return
+          end
+          local root = navigation._maven_root(vim.api.nvim_buf_get_name(buffer))
+          if root then
+            -- BufUnload fires before the buffer stops supplying unsaved lines.
+            vim.schedule(function() refresh_xml_project(root) end)
+          end
+        end,
+      })
       vim.b[buffer].mybatis_xml_diagnostics_attached = true
     end
     if refresh ~= false then
