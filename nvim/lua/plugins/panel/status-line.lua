@@ -282,7 +282,7 @@ return {
             -- opening of a floating window
             -- (this also applies to telescope)
             vim.defer_fn(function()
-              vim.cmd("LazyGit")
+              Snacks.lazygit()
             end, 100)
           end,
           name = "heirline_git",

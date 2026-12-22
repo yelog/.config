@@ -23,7 +23,19 @@ return {
     bigfile = { enabled = true },
     dashboard = { enabled = true },
     indent = { enabled = true },
-    input = { enabled = true },
+    input = {
+      enabled = true,
+      win = {
+        keys = {
+          i_esc = {
+            "<esc>",
+            { "cmp_close", "cancel" },
+            mode = "i",
+            expr = true,
+          },
+        },
+      },
+    },
     notifier = {
       enabled = true,
       timeout = 3000,
