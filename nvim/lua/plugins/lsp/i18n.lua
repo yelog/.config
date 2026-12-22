@@ -18,11 +18,11 @@ return {
       usage = {
         -- Popup provider used when choosing between multiple usage locations
         -- Available values: 'vim_ui', 'telescope', 'fzf-lua', 'snacks'
-        popup_type = 'fzf-lua',
+        popup_type = 'snacks',
         notify_no_key = false,
       },
       i18n_keys = {
-        popup_type = 'fzf-lua'
+        popup_type = 'snacks'
       }
     })
 

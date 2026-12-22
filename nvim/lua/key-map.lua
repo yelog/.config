@@ -197,7 +197,7 @@ map("n", "<leader>lc", function()
   require("custom.jdtls_workspace_cleaner").pick()
 end, { desc = "Clean JDTLS workspace cache" })
 
--- fzf-lua（全部改成 function() ... end）
+-- Snacks pickers
 map("n", "<D-S-M>", function()
   if vim.bo.filetype == "http" then
     require("kulala").search()
@@ -211,9 +211,13 @@ map("n", "<D-S-M>", function()
       end
     end
     if supports_document_symbols then
-      require("fzf-lua").lsp_document_symbols()
+      Snacks.picker.lsp_symbols({
+        filter = { default = true, lua = true },
+      })
     else
-      require("fzf-lua").treesitter()
+      Snacks.picker.treesitter({
+        filter = { default = true },
+      })
     end
   end
 end, { desc = "Search symbols" })
@@ -291,7 +295,7 @@ end, { desc = "Search file with selection (Snacks)" })
 map("n", "<leader>ff", function()
   require("custom.panel_switch").switch("files")
 end, { desc = "Search file" })
-map("n", "<leader>fb", function() require("fzf-lua").buffers() end, { desc = "Search buffers" })
+map("n", "<leader>fb", function() Snacks.picker.buffers() end, { desc = "Search buffers" })
 
 map("n", "gd", function()
   if require("custom.mybatis_navigation").definition() then
@@ -337,13 +341,13 @@ vim.keymap.set('n', 'gu', function()
   require("custom.lsp_references").open()
 end, { desc = 'i18n usages or LSP references' })
 
-map("n", "<leader>fk", function() require("fzf-lua").keymaps() end, { desc = "Search keymaps" })
-map("n", "<leader>ft", function() require("fzf-lua").tags() end, { desc = "Search tags" })
-map("n", "<leader>fm", function() require("fzf-lua").marks() end, { desc = "Search marks" })
+map("n", "<leader>fk", function() Snacks.picker.keymaps() end, { desc = "Search keymaps" })
+map("n", "<leader>ft", function() Snacks.picker.tags() end, { desc = "Search tags" })
+map("n", "<leader>fm", function() Snacks.picker.marks() end, { desc = "Search marks" })
 map("n", "<leader>fh", function()
   require("snacks").picker.recent({ filter = { cwd = true } })
 end, { desc = "Search history" })
-map("n", "<leader>f;", function() require("fzf-lua").builtin() end, { desc = "Search builtin" })
+map("n", "<leader>f;", function() Snacks.picker.pickers() end, { desc = "Search builtin" })
 map("n", "<leader>fs", function()
   require("custom.panel_switch").switch("grep")
 end, { desc = "Search word" })
