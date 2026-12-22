@@ -707,7 +707,7 @@ function M.func(input, env)
                 local processed = process_rules(item.cand)
                 for _, pc in ipairs(processed) do
                     local dedup_key = trim_space(pc.text)
-                    if not global_yielded[dedup_key] then
+                    if not global_yielded[dedup_key] or pc.type == "ai_predict" then
                         global_yielded[dedup_key] = true
                         yield(pc); yield_count = yield_count + 1 
                     end
@@ -723,7 +723,7 @@ function M.func(input, env)
                     local processed = process_rules(item.cand)
                     for _, pc in ipairs(processed) do
                         local dedup_key = trim_space(pc.text)
-                        if not global_yielded[dedup_key] then
+                        if not global_yielded[dedup_key] or pc.type == "ai_predict" then
                             global_yielded[dedup_key] = true
                             yield(pc); yield_count = yield_count + 1
                         end
@@ -776,7 +776,7 @@ function M.func(input, env)
         for _, pc in ipairs(processed_cands) do
             local dedup_key = trim_space(pc.text)
 
-            if not global_yielded[dedup_key] then
+            if not global_yielded[dedup_key] or pc.type == "ai_predict" then
                 local c_type = cand.type or ""
                 local is_user = (c_type == "user_phrase" or c_type == "user_table")
                 local is_regular = (c_type == "phrase") or (c_type == "table" and has_phrase)
@@ -804,7 +804,7 @@ function M.func(input, env)
                             local ac_processed = process_rules(item.cand)
                             for _, apc in ipairs(ac_processed) do
                                 local apc_key = trim_space(apc.text)
-                                if not global_yielded[apc_key] then
+                                if not global_yielded[apc_key] or apc.type == "ai_predict" then
                                     global_yielded[apc_key] = true
                                     yield(apc); yield_count = yield_count + 1 
                                 end

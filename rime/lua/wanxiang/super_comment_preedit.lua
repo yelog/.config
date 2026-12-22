@@ -342,6 +342,7 @@ function ZH.func(input, env)
         local preedit = genuine_cand.preedit or ""
         local initial_comment = genuine_cand.comment
         local final_comment = initial_comment
+        local is_ai_candidate = genuine_cand.type == "ai_predict"
 
         -- preedit相关处理只跳过 preedit，不影响注释
         if is_radical_mode then
@@ -466,7 +467,11 @@ function ZH.func(input, env)
         apply_tone_preedit(env, genuine_cand)
         -- 进入注释处理阶段
         -- ① 辅助码注释或者声调注释
-        if initial_comment and (string.find(initial_comment, "~") or string.find(initial_comment, "\226\152\175") or cand.type == "shijian" or cand.type == "cnen") then
+        if is_ai_candidate then
+            -- AI candidates use the comment as a visible source badge. Keep
+            -- it intact after the normal comment cleanup below.
+            final_comment = initial_comment or ""
+        elseif initial_comment and (string.find(initial_comment, "~") or string.find(initial_comment, "✦", 1, true) or string.find(initial_comment, "\226\152\175") or cand.type == "shijian" or cand.type == "cnen") then
             final_comment = initial_comment
             
         -- 2. 常规的辅助码提示模式
@@ -497,7 +502,7 @@ function ZH.func(input, env)
         end
 
         -- ② 错音错字提示
-        if env.settings.corrector_enabled then
+        if not is_ai_candidate and env.settings.corrector_enabled then
             local cr_comment = CR.get_comment(cand)
             if cr_comment and cr_comment ~= "" then
                 final_comment = cr_comment
@@ -505,7 +510,7 @@ function ZH.func(input, env)
         end
 
         -- ③ 反查模式提示
-        if is_radical_mode then
+        if not is_ai_candidate and is_radical_mode then
             local az_comment = get_az_comment(cand, env, initial_comment)
             if az_comment and az_comment ~= "" then
                 final_comment = az_comment

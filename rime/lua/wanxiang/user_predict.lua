@@ -45,6 +45,21 @@ local CONFIG = {
     ENABLE_POST_PREDICT = true,
     ENABLE_CONTEXT_REORDER = true,
     ENABLE_FALLBACK_REORDER = true,
+    AI_HELPER           = "",
+    AI_ENDPOINT         = "http://127.0.0.1:3425/v1/chat/completions",
+    AI_MODEL            = "omlx/Transliteration-3.0-4B",
+    AI_REQUEST_TIMEOUT_MS = 450,
+    AI_MAX_CONTEXT      = 80,
+    AI_MAX_CANDIDATE    = 24,
+    AI_CACHE_DIR        = "",
+    AI_MODE             = "precommit",
+    AI_PROTOCOL         = "chat",
+    AI_AUTO_TRIGGER     = false,
+    AI_TRIGGER_KEY      = "Control+i",
+    AI_MANUAL_WAIT_MS   = 700,
+    AI_INPUT_SCHEME     = "auto",
+    AI_INCLUDE_CONTEXT  = true,
+    AI_COMMENT          = "✦ AI",
 }
 local is_after_number = false  --量词调频状态
 -- 量词动态查找表与构建函数
@@ -81,6 +96,302 @@ local utf8_len = utf8 and utf8.len or function(str)
     local _, count = string.gsub(str, "[^\128-\191]", "")
     return count
 end
+
+local function utf8_tail(text, max_chars)
+    if not text or max_chars <= 0 then return text or "" end
+    local chars = {}
+    for c in string.gmatch(text, "[%z\1-\127\194-\244][\128-\191]*") do
+        insert(chars, c)
+    end
+    if #chars <= max_chars then return text end
+    local first = #chars - max_chars + 1
+    return table.concat(chars, "", first, #chars)
+end
+
+local PH_CHAR = "›"
+local history = {}
+local last_commit = ""
+local last_commit_time = 0
+local predict_count = 0
+local is_predicting = false
+local pending_cands = nil
+local ai_candidate = nil
+local ai_candidate_cache_path = nil
+local ai_pending = nil
+local ai_cache_dir = nil
+local ai_request_seq = 0
+local ai_manual_active = false
+local ai_manual_input = ""
+
+local function shell_quote(value)
+    return "'" .. tostring(value or ""):gsub("'", "'\\''") .. "'"
+end
+
+local function trim_text(value)
+    if not value then return "" end
+    value = value:gsub("[\r\n]", " ")
+    value = value:gsub("%s+", " ")
+    value = value:gsub("^%s+", ""):gsub("%s+$", "")
+    -- The helper already removes Chinese punctuation.  Keep this pattern
+    -- ASCII-only because Lua character classes operate on bytes and a raw
+    -- UTF-8 punctuation class could truncate the last byte of any CJK word.
+    value = value:gsub("[!?;,]+$", "")
+    return value
+end
+
+local function normalize_ai_output(value)
+    value = trim_text(value)
+    if value == "" then return nil end
+    if CONFIG.AI_MAX_CANDIDATE > 0 and utf8_len(value) > CONFIG.AI_MAX_CANDIDATE then
+        local chars = {}
+        for c in string.gmatch(value, "[%z\1-\127\194-\244][\128-\191]*") do
+            insert(chars, c)
+            if #chars >= CONFIG.AI_MAX_CANDIDATE then break end
+        end
+        value = table.concat(chars)
+    end
+    return value ~= "" and value or nil
+end
+
+local function current_time_ms()
+    return (rime_api and rime_api.get_time_ms and rime_api.get_time_ms()) or (os_time() * 1000)
+end
+
+local function ensure_ai_cache_dir()
+    if ai_cache_dir then return ai_cache_dir end
+    ai_cache_dir = CONFIG.AI_CACHE_DIR or ""
+    if ai_cache_dir == "" and os and os.getenv then
+        local home = os.getenv("HOME") or ""
+        if home ~= "" then ai_cache_dir = home .. "/.cache/rime-ai-predict" end
+    end
+    if ai_cache_dir == "" then
+        local user_dir = (rime_api and rime_api.get_user_data_dir and rime_api.get_user_data_dir()) or ""
+        if user_dir ~= "" then ai_cache_dir = user_dir .. "/lua/ai_predict_cache" end
+    end
+    if ai_cache_dir == "" then return nil end
+    if os and os.execute then
+        os.execute("mkdir -p " .. shell_quote(ai_cache_dir) .. " >/dev/null 2>&1")
+    end
+    return ai_cache_dir
+end
+
+local function hash_ai_context(context)
+    local hash = 2166136261
+    for i = 1, #context do
+        hash = (hash * 16777619 + string.byte(context, i)) % 4294967296
+    end
+    return s_format("%08x", hash)
+end
+
+local function ai_cache_paths(context, current_input, candidate_data)
+    local dir = ensure_ai_cache_dir()
+    if not dir then return nil end
+    local key = table.concat({
+        CONFIG.AI_MODE or "postcommit",
+        CONFIG.AI_PROTOCOL,
+        CONFIG.AI_INPUT_SCHEME or "auto",
+        CONFIG.AI_INCLUDE_CONTEXT and "context" or "no-context",
+        context or "",
+        current_input or "",
+        candidate_data or "",
+        CONFIG.AI_ENDPOINT,
+        CONFIG.AI_MODEL,
+    }, "\0")
+    local token = hash_ai_context(key)
+    return dir .. "/" .. token .. ".cache", dir .. "/" .. token .. ".ready", dir .. "/" .. token .. ".tmp"
+end
+
+local function read_ai_file(path)
+    local file = io and io.open and io.open(path, "r")
+    if not file then return false, nil end
+    local output = file:read("*a") or ""
+    file:close()
+    return true, normalize_ai_output(output)
+end
+
+local function write_ai_cache(path, candidate)
+    if not path or not candidate or candidate == "" then return end
+    local temp_path = path .. ".tmp"
+    local file = io and io.open and io.open(temp_path, "w")
+    if not file then return end
+    file:write(candidate, "\n")
+    file:close()
+    if os and os.rename then os.rename(temp_path, path) end
+end
+
+local function launch_ai_job(context, current_input, candidate_data, tmp_path, ready_path)
+    if not os or not os.execute then return false end
+    local job = table.concat({
+        shell_quote(CONFIG.AI_HELPER),
+        "--context", shell_quote(context),
+        "--input", shell_quote(current_input),
+        candidate_data ~= "" and ("--candidates " .. shell_quote(candidate_data)) or "",
+        "--protocol", shell_quote(CONFIG.AI_PROTOCOL),
+        "--input-scheme", shell_quote(CONFIG.AI_INPUT_SCHEME),
+        "--include-context", shell_quote(CONFIG.AI_INCLUDE_CONTEXT and "1" or "0"),
+        "--endpoint", shell_quote(CONFIG.AI_ENDPOINT),
+        "--model", shell_quote(CONFIG.AI_MODEL),
+        "--timeout-ms", shell_quote(CONFIG.AI_REQUEST_TIMEOUT_MS),
+        "--max-chars", shell_quote(CONFIG.AI_MAX_CANDIDATE),
+        ">", shell_quote(tmp_path),
+        "2>/dev/null",
+        "&&", "mv", "-f", shell_quote(tmp_path), shell_quote(ready_path),
+    }, " ")
+    -- Detached from the short-lived shell spawned by os.execute so the
+    -- request survives after Lua returns to the key-processing loop.
+    os.execute("nohup sh -c " .. shell_quote(job) .. " >/dev/null 2>&1 &")
+    return true
+end
+
+local function poll_ai_prediction(expected_input)
+    if not ai_pending then return false end
+    local pending = ai_pending
+    if expected_input and pending.current_input ~= expected_input then return false end
+    local ready_exists, candidate = read_ai_file(pending.ready_path)
+    if ready_exists then
+        ai_pending = nil
+        if os and os.remove then os.remove(pending.ready_path) end
+        if candidate then
+            write_ai_cache(pending.cache_path, candidate)
+            ai_candidate = candidate
+            ai_candidate_cache_path = pending.cache_path
+            return true
+        end
+        return false
+    end
+
+    if current_time_ms() > pending.deadline_ms then
+        ai_pending = nil
+        if os and os.remove then os.remove(pending.tmp_path) end
+    end
+    return false
+end
+
+local function clear_ai_candidate()
+    ai_candidate = nil
+    ai_candidate_cache_path = nil
+end
+
+local function clear_ai_manual_request()
+    ai_manual_active = false
+    ai_manual_input = ""
+end
+
+local function cancel_ai_prediction()
+    if ai_pending and ai_pending.tmp_path and os and os.remove then
+        os.remove(ai_pending.tmp_path)
+    end
+    ai_pending = nil
+end
+
+local function start_ai_prediction(context, current_input, candidate_data)
+    context = context or ""
+    current_input = current_input or ""
+    candidate_data = candidate_data or ""
+    if context == "" and current_input == "" then return false end
+    if CONFIG.AI_HELPER == "" then return false end
+    local cache_path, ready_path, tmp_path = ai_cache_paths(context, current_input, candidate_data)
+    if not cache_path then return false end
+
+    if ai_candidate_cache_path ~= cache_path then
+        clear_ai_candidate()
+    elseif ai_candidate then
+        return true
+    end
+
+    local cache_exists, cached = read_ai_file(cache_path)
+    if cache_exists then
+        cancel_ai_prediction()
+        if cached then
+            ai_candidate = cached
+            ai_candidate_cache_path = cache_path
+        end
+        return cached ~= nil
+    end
+
+    local ready_exists, ready_candidate = read_ai_file(ready_path)
+    if ready_exists then
+        if os and os.remove then os.remove(ready_path) end
+        if ready_candidate then
+            write_ai_cache(cache_path, ready_candidate)
+            ai_candidate = ready_candidate
+            ai_candidate_cache_path = cache_path
+            cancel_ai_prediction()
+            return true
+        end
+    end
+
+    if ai_pending and ai_pending.cache_path == cache_path then return false end
+    cancel_ai_prediction()
+    if os and os.remove then os.remove(tmp_path) end
+    if not launch_ai_job(context, current_input, candidate_data, tmp_path, ready_path) then return false end
+
+    ai_request_seq = ai_request_seq + 1
+    local wait_ms = math_max(CONFIG.AI_REQUEST_TIMEOUT_MS, 1000) + 1000
+    ai_pending = {
+        cache_path = cache_path,
+        ready_path = ready_path,
+        tmp_path = tmp_path,
+        current_input = current_input,
+        request_id = ai_request_seq,
+        started_at = current_time_ms(),
+        deadline_ms = current_time_ms() + wait_ms,
+    }
+    return false
+end
+
+local function build_ai_context()
+    local context = table.concat(history, "")
+    if context == "" then context = last_commit or "" end
+    if CONFIG.AI_MAX_CONTEXT > 0 and #context > CONFIG.AI_MAX_CONTEXT then
+        context = utf8_tail(context, CONFIG.AI_MAX_CONTEXT)
+    end
+    return context
+end
+
+local function build_ai_request_context()
+    if not CONFIG.AI_INCLUDE_CONTEXT then return "" end
+    return build_ai_context()
+end
+
+local function is_ai_precommit_input(input)
+    if not input or #input < 2 or s_match(input, "^[a-z][a-z'0-9]*$") == nil then
+        return false
+    end
+    -- A Xiaohe syllable is two letters.  Waiting for a complete syllable
+    -- avoids sending transient one-letter prefixes to the transliteration
+    -- model on every keystroke.
+    if CONFIG.AI_INPUT_SCHEME == "xiaohe"
+        and s_match(input, "^[a-z]+$") ~= nil
+        and #input % 2 ~= 0 then
+        return false
+    end
+    return true
+end
+
+local function collect_segment_candidates(seg)
+    local menu = seg and seg.menu
+    if not menu or not menu.candidate_count or not menu.get_candidate_at then return "" end
+
+    local ok, count = pcall(function() return menu:candidate_count() end)
+    if not ok or not count or count <= 0 then return "" end
+
+    local candidates = {}
+    local seen = {}
+    local limit = math_min(count, 12)
+    for index = 0, limit - 1 do
+        local candidate_ok, candidate = pcall(function() return menu:get_candidate_at(index) end)
+        if candidate_ok and candidate and candidate.text and candidate.type ~= "ai_predict" then
+            local text = candidate.text
+            if text ~= "" and not seen[text] then
+                insert(candidates, text)
+                seen[text] = true
+            end
+        end
+    end
+    return table.concat(candidates, "\n")
+end
+
 -- 动态加载 YAML 方案配置
 local function load_config(env)
     local config = env.engine.schema.config
@@ -100,6 +411,27 @@ local function load_config(env)
         if reorder_val ~= nil then CONFIG.ENABLE_CONTEXT_REORDER = reorder_val end
         local fallback_val = config:get_bool("user_predict/enable_fallback_reorder")
         if fallback_val ~= nil then CONFIG.ENABLE_FALLBACK_REORDER = fallback_val end
+        CONFIG.AI_HELPER = config:get_string("ai_predict/helper") or ""
+        CONFIG.AI_ENDPOINT = config:get_string("ai_predict/endpoint") or CONFIG.AI_ENDPOINT
+        CONFIG.AI_MODEL = config:get_string("ai_predict/model") or CONFIG.AI_MODEL
+        CONFIG.AI_REQUEST_TIMEOUT_MS = config:get_int("ai_predict/request_timeout_ms") or CONFIG.AI_REQUEST_TIMEOUT_MS
+        CONFIG.AI_MAX_CONTEXT = config:get_int("ai_predict/max_context") or CONFIG.AI_MAX_CONTEXT
+        CONFIG.AI_MAX_CANDIDATE = config:get_int("ai_predict/max_candidate_length") or CONFIG.AI_MAX_CANDIDATE
+        CONFIG.AI_CACHE_DIR = config:get_string("ai_predict/cache_dir") or ""
+        CONFIG.AI_MODE = config:get_string("ai_predict/mode") or CONFIG.AI_MODE
+        CONFIG.AI_PROTOCOL = config:get_string("ai_predict/protocol") or CONFIG.AI_PROTOCOL
+        local auto_trigger = config:get_bool("ai_predict/auto_trigger")
+        if auto_trigger ~= nil then CONFIG.AI_AUTO_TRIGGER = auto_trigger end
+        CONFIG.AI_TRIGGER_KEY = config:get_string("ai_predict/trigger_key") or CONFIG.AI_TRIGGER_KEY
+        CONFIG.AI_MANUAL_WAIT_MS = config:get_int("ai_predict/manual_wait_ms") or CONFIG.AI_MANUAL_WAIT_MS
+        CONFIG.AI_INPUT_SCHEME = config:get_string("ai_predict/input_scheme") or CONFIG.AI_INPUT_SCHEME
+        CONFIG.AI_COMMENT = config:get_string("ai_predict/comment") or CONFIG.AI_COMMENT
+        local include_context = config:get_bool("ai_predict/include_context")
+        if include_context ~= nil then CONFIG.AI_INCLUDE_CONTEXT = include_context end
+        if CONFIG.AI_HELPER == "" then
+            local home = os and os.getenv and os.getenv("HOME") or ""
+            if home ~= "" then CONFIG.AI_HELPER = home .. "/.config/rime-ai-predict.py" end
+        end
         local custom_node = config:get_item("user_predict/custom_classifiers")
         if custom_node then
             local custom_str = ""
@@ -121,15 +453,6 @@ local function load_config(env)
     end
 end
 
-local PH_CHAR = "›"
-
-local history = {}
-local last_commit = ""
-local last_commit_time = 0
-local predict_count = 0
-local is_predicting = false
-local pending_cands = nil
-
 -- 内存阻断模块：打断语境后洗白临时记忆链，防止长距离上下文穿透
 local function reset_memory_chain(env, reason)
     for i = 1, #history do history[i] = nil end
@@ -138,6 +461,9 @@ local function reset_memory_chain(env, reason)
     predict_count = 0
     is_predicting = false
     pending_cands = nil
+    clear_ai_candidate()
+    cancel_ai_prediction()
+    clear_ai_manual_request()
     env.need_push = false
 end
 
@@ -377,6 +703,7 @@ function P.init(env)
         shared_reverted_code = ""
         shared_max_input_code = ""
         local text = ctx:get_commit_text()
+        local selected_ai_candidate = ai_candidate ~= nil and text == ai_candidate
         if not s_match(text, "^[0-9]+$") then
             is_after_number = false
         end
@@ -401,6 +728,8 @@ function P.init(env)
             is_predicting = false
             predict_count = 0
             pending_cands = nil
+            clear_ai_candidate()
+            cancel_ai_prediction()
             return
         end
 
@@ -525,6 +854,18 @@ function P.init(env)
                 last_commit = text
             end
         end
+
+        -- AI 候选可能超过本地预测的四字学习上限。选中它时仍保留为下一次
+        -- AI 联想的上下文，但不写入本地 user_predict 数据库。
+        if selected_ai_candidate and not is_terminal_symbol and not should_record then
+            if last_commit == text and #history > 0 then
+                history[#history] = text
+            else
+                insert(history, text)
+                if #history > 2 then remove(history, 1) end
+            end
+            last_commit = text
+        end
         
         -- 事务入栈：把本次写库的记录推入回滚栈（最大保留 3 级）
         env.undo_stack = env.undo_stack or {}
@@ -536,30 +877,65 @@ function P.init(env)
         last_commit_time = current_time
         env.last_action_time = current_time
         env.just_committed = true
-        
-        -- 如果两个开关都没开，绝对不去查库！绝对不建缓存
-        if predict_count <= CONFIG.MAX_PREDICTIONS and ctx:get_option("prediction") then
+
+        local local_prediction_enabled = ctx:get_option("prediction")
+        local ai_prediction_enabled = ctx:get_option("ai_prediction")
+        pending_cands = nil
+        clear_ai_candidate()
+        cancel_ai_prediction()
+
+        -- postcommit 模式保留原来的“上屏后联想”。默认 precommit 模式会在
+        -- 普通拼音段中结合当前输入异步生成候选。
+        if ai_prediction_enabled and CONFIG.AI_AUTO_TRIGGER
+            and CONFIG.AI_MODE == "postcommit"
+            and should_record and not is_terminal_symbol then
+            start_ai_prediction(build_ai_request_context(), "", "")
+        end
+
+        if predict_count <= CONFIG.MAX_PREDICTIONS and local_prediction_enabled then
             if CONFIG.ENABLE_POST_PREDICT or CONFIG.ENABLE_CONTEXT_REORDER then
                 pending_cands = get_predictions(env, last_commit)
-                if pending_cands then 
-                    if CONFIG.ENABLE_POST_PREDICT then
-                        env.need_push = true 
-                    else
-                        predict_count = 0; is_predicting = false
-                    end
-                else
-                    predict_count = 0; is_predicting = false; pending_cands = nil
-                end
-            else
-                predict_count = 0; is_predicting = false; pending_cands = nil
+            end
+        end
+
+        if ai_candidate or pending_cands or ai_pending then
+            if pending_cands and not CONFIG.ENABLE_POST_PREDICT then
+                pending_cands = nil
+            end
+            if ai_candidate or pending_cands or ai_pending then
+                env.need_push = true
             end
         else
-            predict_count = 0; is_predicting = false; pending_cands = nil
+            predict_count = 0
+            is_predicting = false
         end
     end
     
     env.update_cb = function(ctx)
         local input = ctx.input or ""
+        local ai_ready = false
+        local ai_request_active = ai_manual_active
+            or (ctx:get_option("ai_prediction") and CONFIG.AI_AUTO_TRIGGER)
+        if ai_request_active then
+            local expected_input = nil
+            if CONFIG.AI_MODE == "precommit"
+                and is_ai_precommit_input(input)
+                and (ai_manual_active or CONFIG.AI_AUTO_TRIGGER) then
+                expected_input = input
+            end
+            ai_ready = poll_ai_prediction(expected_input)
+        end
+        local should_refresh_ai = s_match(input, "^[›]+$")
+            or (CONFIG.AI_MODE == "precommit"
+                and is_ai_precommit_input(input)
+                and (CONFIG.AI_AUTO_TRIGGER or ai_manual_input == input))
+        if ai_ready and should_refresh_ai and not env.ai_refreshing then
+            env.ai_refreshing = true
+            if ctx.refresh_non_confirmed_composition then
+                ctx:refresh_non_confirmed_composition()
+            end
+            env.ai_refreshing = false
+        end
         if is_predicting and not s_find(input, PH_CHAR) and not env.need_push then
             reset_memory_chain(env, "外部清空输入框")
             ctx:clear()
@@ -649,6 +1025,8 @@ function P.init(env)
                 predict_count = 0
                 is_predicting = false
                 pending_cands = nil
+                clear_ai_candidate()
+                cancel_ai_prediction()
                 if clean_text ~= "" then ctx:push_input(clean_text) end
                 return
             else
@@ -657,6 +1035,8 @@ function P.init(env)
                     predict_count = 0
                     is_predicting = false
                     pending_cands = nil
+                    clear_ai_candidate()
+                    cancel_ai_prediction()
                     return 
                 end
             end
@@ -671,8 +1051,10 @@ function P.init(env)
         local idx = seg.selected_index
         local cand = seg:get_candidate_at(idx)
         
-        if cand and cand.type == "predict" then
-            remove_predict_candidate(env, cand.text)
+        if cand and (cand.type == "predict" or cand.type == "ai_predict") then
+            if cand.type == "predict" then
+                remove_predict_candidate(env, cand.text)
+            end
             ctx:clear()
             -- 考虑到此时前端已经自行操作 UI 销毁了词汇，为保持一致打断记忆链
             reset_memory_chain(env, "前端主动销毁词条")
@@ -684,12 +1066,63 @@ function P.init(env)
     env.delete_connection = env.engine.context.delete_notifier:connect(env.delete_cb)
 end
 
+local function is_ai_trigger_key(repr)
+    if not repr then return false end
+    local configured = CONFIG.AI_TRIGGER_KEY or "Control+i"
+    return repr == configured
+        or repr == configured:gsub("i", "I")
+        or repr == "Control+i"
+        or repr == "Control+I"
+end
+
+local function wait_for_manual_ai(ctx, input)
+    local wait_ms = math_max(CONFIG.AI_MANUAL_WAIT_MS or 0, 0)
+    local deadline = current_time_ms() + wait_ms
+    while ai_pending and current_time_ms() < deadline do
+        if poll_ai_prediction(input) then break end
+        if os and os.execute then
+            os.execute("sleep 0.02 >/dev/null 2>&1")
+        else
+            break
+        end
+    end
+    if ai_candidate and ctx.refresh_non_confirmed_composition then
+        ctx:refresh_non_confirmed_composition()
+    end
+end
+
+local function begin_manual_ai_request(ctx)
+    if CONFIG.AI_MODE ~= "precommit"
+        or not ctx:is_composing()
+        or not is_ai_precommit_input(ctx.input) then
+        return false
+    end
+
+    local composition = ctx.composition
+    local seg = composition and composition:back()
+    if not seg then return false end
+
+    clear_ai_candidate()
+    cancel_ai_prediction()
+    ai_manual_active = true
+    ai_manual_input = ctx.input
+    -- 手动转写只依赖输入码和可选上文，本地候选不参与请求或缓存。
+    start_ai_prediction(build_ai_request_context(), ai_manual_input)
+    wait_for_manual_ai(ctx, ai_manual_input)
+    return true
+end
+
 function P.func(key, env)
     local ctx = env.engine.context
     local input = ctx.input
     if not input then return 2 end
     if key:release() then return 2 end
     local repr = key:repr()
+
+    if is_ai_trigger_key(repr) and begin_manual_ai_request(ctx) then
+        return 1
+    end
+
     if repr == "BackSpace" then
         if not shared_is_backspacing and ctx:is_composing() then
             local current_input = ctx.input or ""
@@ -861,17 +1294,51 @@ function T.init(env)
 end
 
 function T.func(input, seg, env)
-    -- 受总开关与联想开关联合控制
-    if not env.engine.context:get_option("prediction") or not CONFIG.ENABLE_POST_PREDICT then return end
-    
-    if s_match(input, "^[›]+$") and pending_cands then
-        local count = 0
-        for _, c in ipairs(pending_cands) do
-            if count >= CONFIG.MAX_CANDIDATES then break end
-            local cand = Candidate("predict", seg.start, seg._end, c.word, "")
-            yield(cand)
-            count = count + 1
+    local local_enabled = env.engine.context:get_option("prediction") and CONFIG.ENABLE_POST_PREDICT
+    local ai_enabled = env.engine.context:get_option("ai_prediction")
+    if not local_enabled and not ai_enabled and not ai_manual_active then return end
+
+    local manual_precommit = ai_manual_active
+        and ai_manual_input == input
+        and CONFIG.AI_MODE == "precommit"
+        and is_ai_precommit_input(input)
+    local auto_precommit = ai_enabled
+        and CONFIG.AI_AUTO_TRIGGER
+        and CONFIG.AI_MODE == "precommit"
+        and is_ai_precommit_input(input)
+
+    if ai_manual_active and not manual_precommit then
+        clear_ai_candidate()
+        cancel_ai_prediction()
+        clear_ai_manual_request()
+    end
+
+    -- Ctrl+I 已在处理按键时发起请求，刷新菜单时只读取结果。
+    if auto_precommit and not manual_precommit then
+        local candidates = CONFIG.AI_PROTOCOL == "chat" and collect_segment_candidates(seg) or ""
+        start_ai_prediction(build_ai_request_context(), input, candidates)
+    end
+    if auto_precommit or manual_precommit then
+        poll_ai_prediction(input)
+    end
+
+    if s_match(input, "^[›]+$") then
+        if (ai_manual_active or (ai_enabled and CONFIG.AI_AUTO_TRIGGER)) and ai_candidate then
+            yield(Candidate("ai_predict", seg.start, seg._end, ai_candidate, CONFIG.AI_COMMENT))
         end
+        if local_enabled and pending_cands then
+            local local_count = 0
+            for _, c in ipairs(pending_cands) do
+                if local_count >= CONFIG.MAX_CANDIDATES then break end
+                if not ai_enabled or not ai_candidate or c.word ~= ai_candidate then
+                    local cand = Candidate("predict", seg.start, seg._end, c.word, "")
+                    yield(cand)
+                    local_count = local_count + 1
+                end
+            end
+        end
+    elseif (auto_precommit or manual_precommit) and ai_candidate then
+        yield(Candidate("ai_predict", seg.start, seg._end, ai_candidate, CONFIG.AI_COMMENT))
     end
 end
 
@@ -1073,4 +1540,92 @@ function F.func(input, env)
 end
 
 function F.fini(env) end
-return { P = P, T = T, F = F }
+
+-- AI 前置候选排序器。它放在现有调频 filter 之后，确保 AI 候选在普通菜单中置顶，
+-- 同时保留 script_translator 和 user_predict 产生的其他候选。
+local A = {}
+
+function A.init(env)
+    load_config(env)
+end
+
+-- 只校验完整的小鹤双拼。用当前方案的反查表和拼写规则，允许多音字和 ü 的两种按法。
+local function ai_reading_mismatch(env, text)
+    local code = ai_manual_input
+    if CONFIG.AI_INPUT_SCHEME ~= "xiaohe" or not s_match(code, "^[a-z]+$") or #code % 2 ~= 0 then
+        return false
+    end
+    if utf8_len(text) * 2 ~= #code then return true end
+    if not ReverseLookup or not Projection or not utf8 or not utf8.codes then return false end
+    if not env.ai_spelling then
+        local config = env.engine.schema.config
+        local rules = config:get_list("speller/algebra")
+        local dict = config:get_string("translator/dictionary")
+        local spelling = Projection()
+        if not rules or not dict or not spelling:load(rules) then return false end
+        env.ai_readings = ReverseLookup(dict)
+        if not env.ai_readings then return false end
+        env.ai_spelling = spelling
+    end
+
+    local offset = 1
+    for _, cp in utf8.codes(text) do
+        local pair = s_sub(code, offset, offset + 1):gsub("^([jqxy])v", "%1u")
+        local readings = env.ai_readings:lookup(utf8.char(cp)) or ""
+        local matched = false
+        for reading in readings:gmatch("%S+") do
+            if env.ai_spelling:apply(reading, true):gsub("^([jqxy])v", "%1u") == pair then
+                matched = true
+                break
+            end
+        end
+        if readings ~= "" and not matched then return true end
+        offset = offset + 2
+    end
+    return false
+end
+
+local function prepare_ai_candidate(cand, original, env)
+    local target = cand
+    if cand.get_genuine then
+        local ok, genuine = pcall(function() return cand:get_genuine() end)
+        if ok and genuine then target = genuine end
+    end
+    if original and original.start == cand.start and original._end == cand._end then
+        target.preedit = original.preedit
+    end
+    local mismatch = ai_manual_active and ai_reading_mismatch(env, cand.text)
+    target.comment = CONFIG.AI_COMMENT .. (mismatch and " · 读音不符" or "")
+end
+
+function A.func(input, env)
+    if CONFIG.AI_MODE ~= "precommit" or not ai_candidate then
+        for cand in input:iter() do yield(cand) end
+        return
+    end
+
+    -- 先输出真正的 AI 候选。即使原菜单有同文的短词，也要保留 AI 的完整编码范围。
+    local seen, originals = {}, {}
+    for cand in input:iter() do
+        if cand.type == "ai_predict" then
+            if not seen[cand.text] then
+                prepare_ai_candidate(cand, originals[1], env)
+                seen[cand.text] = true
+                yield(cand)
+            end
+        else
+            insert(originals, cand)
+        end
+    end
+
+    for _, cand in ipairs(originals) do
+        if not seen[cand.text] then
+            seen[cand.text] = true
+            yield(cand)
+        end
+    end
+end
+
+function A.fini(env) end
+
+return { P = P, T = T, F = F, A = A }

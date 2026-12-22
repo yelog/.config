@@ -642,6 +642,7 @@ function M.func(input, env)
         end
 
         local should_skip = false
+        local is_ai_candidate = cand.type == "ai_predict"
         
         if drop_sentence and cand.type == "sentence" then 
             should_skip = true 
@@ -651,12 +652,12 @@ function M.func(input, env)
             should_skip = true 
         end
         
-        if not should_skip and suppress_set[text] then 
+        if not should_skip and suppress_set[text] and not is_ai_candidate then
             should_skip = true 
         end
 
         if not should_skip then
-            suppress_set[text] = true
+            if not is_ai_candidate then suppress_set[text] = true end
             
             local formatted_cand = format_and_autocap(cand, env, current_dt)
             if not code_has_symbol and #env.page_cache < wrap_limit then
@@ -678,6 +679,7 @@ function M.func(input, env)
         local has_eng = has_english_token_fast(text)
         
         local should_skip = false
+        local is_ai_candidate = cand.type == "ai_predict"
         
         if drop_sentence and cand.type == "sentence" then 
             should_skip = true 
@@ -687,12 +689,12 @@ function M.func(input, env)
             should_skip = true 
         end
         
-        if not should_skip and suppress_set[text] then 
+        if not should_skip and suppress_set[text] and not is_ai_candidate then
             should_skip = true 
         end
 
         if not should_skip then
-            suppress_set[text] = true
+            if not is_ai_candidate then suppress_set[text] = true end
             yield(format_and_autocap(cand, env, current_dt))
         end
     end

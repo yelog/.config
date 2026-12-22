@@ -29,6 +29,7 @@ switcher:
     - emoji
     - full_shape
     - prediction
+    - ai_prediction
     - super_tips
     - charset_filter
     - chaifen_switch
