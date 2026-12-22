@@ -301,8 +301,9 @@ current file's Mapper namespace; a qualified `refid` resolves in the explicitly 
 from other Mapper files. Loaded buffers contribute unsaved content. XML comments and SQL text are ignored.
 References containing `${…}` are dynamic, so they are not reported as unresolved and suppress unused
 warnings conservatively. The index refreshes on opening a Mapper, entering or editing its buffer, leaving
-Insert mode, and saving; loaded dependent Mapper buffers update together. Parsed XML is cached per buffer
-change tick or disk file metadata.
+Insert mode, and saving; loaded dependent Mapper buffers update together. Discarding changes by unloading
+a modified Mapper switches those diagnostics back to its on-disk contents. Parsed XML is cached per
+buffer change tick or disk file metadata.
 
 ## Java highlighting
 
