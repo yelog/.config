@@ -81,6 +81,10 @@ Cmd+Shift+O (Files), Cmd+Shift+F (Find in Files), Cmd+E (Yazi), Cmd+D (LazyDB), 
 each panel as well as from editor buffers. Search picker shortcuts work from the input, result list, and preview
 windows, including while the input is in Insert mode.
 
+In Snacks pickers, `▎` follows the cursor and `●` marks items selected with Tab. In dark TokyoNight,
+matches stay gold as the cursor moves. Files shows the filename first and shortens long directories
+around the matched segments, module and nearest parent. Searching and opening still use the full path.
+
 Switching between Files and Find in Files carries the exact live input text, including leading and trailing
 spaces, Unicode text, and queries with no results, together with the picker's working directory. When a search
 starts from Yazi, Files and Find in Files keep the Yazi scope; Yazi's own Cmd+Shift+F still searches the focused
@@ -97,6 +101,7 @@ panels; reload Kitty configuration after updating it.
 ```sh
 nvim --headless -u NONE -i NONE -n -l tests/panel_switch_spec.lua
 nvim --headless -u NONE -i NONE -n -l tests/file_picker_spec.lua
+nvim --headless -u NONE -i NONE -n -l tests/picker_style_spec.lua
 ```
 
 `panel_switch_spec.lua` covers picker key configuration, exact query/cwd/context handoff, same-panel focus,

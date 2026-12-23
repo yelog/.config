@@ -8,7 +8,15 @@ return {
   opts = {
     picker = {
       enabled = true,
+      layout = { config = require("custom.picker_style").configure_layout },
       win = {
+        list = {
+          wo = {
+            -- Reserve the gutter before the first redraw, including with an empty list.
+            foldcolumn = "1",
+            statuscolumn = "%#SnacksPickerPrompt#%{&cursorline && v:relnum == 0 && v:virtnum == 0 ? '▎' : ' '}",
+          },
+        },
         input = {
           keys = {
             ["<Esc>"] = { "close", mode = { "n", "i" } },
@@ -16,7 +24,7 @@ return {
         },
       },
       sources = {
-        files = panel_switch.configure_picker({}, "files"),
+        files = panel_switch.configure_picker({ format = require("custom.file_picker").format }, "files"),
         grep = panel_switch.configure_picker(require("custom.project_search").source(), "grep"),
       },
     },

@@ -1,5 +1,6 @@
 local M = {}
 local picker_git = require("custom.picker_git")
+local picker_style = require("custom.picker_style")
 
 local function fuzzy_positions(needle, haystack)
   local from = 1
@@ -84,30 +85,30 @@ function M.on_match(matcher, item)
   item.score = item.score + M.filename_match_bonus(matcher.pattern, item.file or item.text or "")
 end
 
+local function path_components(dir)
+  local components = {}
+  for start, component in dir:gmatch("()([^/\\]+)") do
+    components[#components + 1] = { text = component, start = start }
+  end
+  return components
+end
+
 ---Choose visible highlight positions for each query path segment.
 ---@param query string
 ---@param path string
+---@param gap? number
 ---@return number[]
-function M.highlight_positions(query, path)
+function M.highlight_positions(query, path, gap)
   local dir, filename = path:match("^(.*)/([^/]+)$")
-  if not dir or not filename then
-    dir, filename = "", path
-  end
-
-  local components = {}
-  local search_from = 1
-  for component in dir:gmatch("[^/\\]+") do
-    local start = dir:find(component, search_from, true)
-    components[#components + 1] = { text = component, start = start }
-    search_from = start + #component + 1
-  end
+  filename = filename or path
+  local components = path_components(dir or "")
 
   local function directory_positions(segment)
     for index = #components, 1, -1 do
       local component = components[index]
       local positions = best_positions(segment, component.text)
       if #positions > 0 then
-        local display_offset = #filename + 1 + component.start - 1
+        local display_offset = #filename + (gap or 1) + component.start - 1
         return vim.tbl_map(function(pos) return display_offset + pos end, positions)
       end
     end
@@ -134,99 +135,142 @@ function M.highlight_positions(query, path)
   return result
 end
 
-local function truncate_right(text, width)
-  if width <= 0 then
-    return "", 0
+local strwidth = vim.api.nvim_strwidth
+
+local function truncate(text, width, first, last)
+  if width <= 0 then return "" end
+  if strwidth(text) <= width then return text end
+  -- printf's %S precision counts display cells, not characters or bytes.
+  local prefix = vim.fn.printf("%." .. (width - 1) .. "S", text)
+  if last and last > #prefix and first > 1 and width > 2 then
+    if strwidth(text:sub(first, last)) >= width - 1 then
+      return vim.fn.printf("%." .. width .. "S", text:sub(first))
+    end
+    return "…" .. truncate(text:sub(first), width - 1)
   end
-  if vim.api.nvim_strwidth(text) <= width then
-    return text, #text
-  end
-  local prefix = vim.fn.strcharpart(text, 0, width - 1)
-  return prefix .. "…", #prefix
+  return prefix .. "…"
 end
 
-local function fit_path(filename, dir, max_width)
-  if not max_width then
-    return filename, dir, #filename, dir and #dir or 0
+local function compact_dir(dir, width, hits)
+  if strwidth(dir) <= width then return dir end
+  if width < 3 then return "" end
+  local parts = path_components(dir)
+  if #parts == 0 then return "" end
+  local module = 1
+  for i, part in ipairs(parts) do
+    if part.text == "src" and i > 1 then
+      module = i - 1
+      break
+    end
   end
 
-  local filename_width = vim.api.nvim_strwidth(filename)
-  local dir_width = dir and vim.api.nvim_strwidth(dir) or 0
-  local full_width = filename_width + (dir and dir ~= "" and 1 + dir_width or 0)
-  if full_width <= max_width then
-    return filename, dir, #filename, dir and #dir or 0
-  end
-
-  if max_width >= filename_width then
-    local remaining = max_width - filename_width - 1
-    if dir and dir ~= "" and remaining >= 1 then
-      local truncated_dir, kept_dir_bytes = truncate_right(dir, remaining)
-      if truncated_dir ~= "" then
-        return filename, truncated_dir, #filename, kept_dir_bytes
+  -- For nested projects, start at the module supplying src/ unless the
+  -- query specifically matched one of its ancestors.
+  local first = hits[1] and hits[1] < parts[module].start and 1 or module
+  local best, keep = nil, {}
+  local function include(i)
+    if keep[i] then return true end
+    keep[i] = true
+    local chunks = {}
+    for j = first, #parts do
+      if keep[j] then
+        chunks[#chunks + 1] = parts[j].text
+      elseif chunks[#chunks] ~= "…" then
+        chunks[#chunks + 1] = "…"
       end
     end
-    return filename, nil, #filename, 0
+    local candidate = table.concat(chunks, "/")
+    if strwidth(candidate) <= width then
+      best = candidate
+      return true
+    end
+    keep[i] = nil
+    return false
   end
 
-  local truncated_filename, kept_filename_bytes = truncate_right(filename, max_width)
-  return truncated_filename, nil, kept_filename_bytes, 0
-end
-
-local function filter_positions(positions, original_filename_bytes, kept_filename_bytes, kept_dir_bytes, has_dir)
-  local ret = {}
-  local dir_start = original_filename_bytes + 2
-  for _, pos in ipairs(positions) do
-    if pos <= kept_filename_bytes then
-      ret[#ret + 1] = pos
-    elseif has_dir and kept_dir_bytes > 0 and pos >= dir_start and pos < dir_start + kept_dir_bytes then
-      ret[#ret + 1] = pos
+  for i, part in ipairs(parts) do
+    for _, hit in ipairs(hits) do
+      if hit >= part.start and hit < part.start + #part.text then
+        if not include(i) and not best then
+          return truncate(dir, width, hits[1], hits[#hits])
+        end
+        break
+      end
     end
   end
-  return ret
+  include(#parts)
+  include(module)
+  for i = #parts - 1, module + 1, -1 do
+    if not include(i) then break end
+  end
+  return best or truncate(parts[#parts].text, width)
+end
+
+local function fit_path(filename, dir, width, positions, align)
+  if not width then return filename, dir, 1 end
+  if not align then
+    return truncate(filename, width), truncate(dir, width - strwidth(filename) - 1), 1
+  end
+  local first, last, hits = nil, nil, {}
+  for _, pos in ipairs(positions) do
+    if pos <= #filename then
+      first, last = first or pos, pos
+    else
+      hits[#hits + 1] = pos - #filename - 1
+    end
+  end
+  table.sort(hits)
+  -- Align short filenames, but let long ones use the remaining width. A
+  -- directory hit gets some space even when the filename would fill the row.
+  local reserve = 0
+  if hits[1] then
+    -- Two spaces and up to two elided path separators (…/ and /…).
+    local match_width = strwidth(dir:sub(hits[1], hits[#hits]))
+    reserve = math.min(math.floor(width * 0.6), strwidth(dir) + 2, match_width + 6)
+  end
+  local name = truncate(filename, width - reserve, first, last)
+  local name_width = strwidth(name)
+  local gap = 2 + math.max(0, math.min(30, math.floor(width * 0.4)) - name_width)
+  return name, compact_dir(dir, width - name_width - gap, hits), gap
 end
 
 ---Render a filename-first path, optionally reserving width for trailing columns.
 ---@param item snacks.picker.Item
 ---@param picker snacks.Picker
----@param options? { path?: string, max_width?: number }
+---@param options? { path?: string, max_width?: number, align?: boolean }
 ---@return snacks.picker.Highlight[]
 function M.format_path(item, picker, options)
   options = options or {}
   local path = options.path or item.text or item.file or ""
   local dir, filename = path:match("^(.*)/([^/]+)$")
-  if not dir or not filename then
-    filename, dir = path, nil
-  end
+  filename, dir = filename or path, dir or ""
 
   local ret = {} ---@type snacks.picker.Highlight[]
   if picker.opts.icons.files.enabled ~= false then
     local icon, hl = Snacks.util.icon(path, "file", { fallback = picker.opts.icons.files })
     icon = Snacks.picker.util.align(icon, picker.opts.formatters.file.icon_width or 2)
-    ret[#ret + 1] = { icon, hl, virtual = true }
+    if not options.max_width or strwidth(icon) < options.max_width then
+      ret[#ret + 1] = { icon, hl, virtual = true }
+    end
   end
   local content_offset = Snacks.picker.highlight.offset(ret)
 
   local available = options.max_width and math.max(options.max_width - content_offset, 0) or nil
-  local original_filename_bytes = #filename
-  local shown_filename, shown_dir, kept_filename_bytes, kept_dir_bytes =
-    fit_path(filename, dir, available)
+  local query = picker.matcher.pattern
+  local positions = M.highlight_positions(query, path)
+  local shown_filename, shown_dir, gap = fit_path(filename, dir, available, positions, options.align)
 
   if shown_filename ~= "" then
     ret[#ret + 1] = { shown_filename, picker_git.highlight(item, picker) or "SnacksPickerFile" }
   end
-  if shown_dir and shown_dir ~= "" then
-    ret[#ret + 1] = { " " }
+  if shown_dir ~= "" then
+    ret[#ret + 1] = { string.rep(" ", gap) }
     ret[#ret + 1] = { shown_dir, "SnacksPickerDir" }
   end
 
-  local positions = M.highlight_positions(picker.matcher.pattern, path)
-  positions = filter_positions(
-    positions,
-    original_filename_bytes,
-    kept_filename_bytes,
-    kept_dir_bytes,
-    shown_dir ~= nil
-  )
+  if gap ~= 1 or shown_filename ~= filename or shown_dir ~= dir then
+    positions = M.highlight_positions(query, shown_dir .. "/" .. shown_filename, gap)
+  end
   Snacks.picker.highlight.matches(ret, positions, content_offset)
   return ret
 end
@@ -235,7 +279,10 @@ end
 ---@param picker snacks.Picker
 ---@return snacks.picker.Highlight[]
 function M.format(item, picker)
-  return M.format_path(item, picker, { path = item.text or item.file or "" })
+  return M.format_path(item, picker, {
+    max_width = picker_style.content_width(picker),
+    align = true,
+  })
 end
 
 local function recent_or_project_files(opts, ctx)

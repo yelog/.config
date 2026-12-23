@@ -1,38 +1,8 @@
 local file_picker = require("custom.file_picker")
 local picker_git = require("custom.picker_git")
+local picker_style = require("custom.picker_style")
 
 local M = {}
-
-local function list_content_width(picker)
-  local win = picker.list and picker.list.win and picker.list.win.win
-  if win and vim.api.nvim_win_is_valid(win) then
-    local width = vim.api.nvim_win_get_width(win)
-    local info = vim.fn.getwininfo(win)[1]
-    if info then
-      width = width - (info.textoff or 0)
-    end
-    if width > 0 then
-      return width
-    end
-  end
-  return vim.o.columns
-end
-
-local function selection_prefix_width(picker)
-  local selected = picker.list and picker.list.selected
-  local opts = picker.opts or {}
-  local selected_formatter = opts.formatters and opts.formatters.selected or {}
-  local show_selected = (selected and #selected > 0) or selected_formatter.show_always
-  if not show_selected then
-    return 1
-  end
-  local ui = opts.icons and opts.icons.ui or {}
-  return math.max(
-    vim.api.nvim_strwidth(ui.selected or "● "),
-    vim.api.nvim_strwidth(ui.unselected or "○ "),
-    1
-  )
-end
 
 local function relative_path(item, cwd)
   if not item.file then
@@ -66,7 +36,7 @@ end
 ---@return snacks.picker.Highlight[]
 function M.format(item, picker)
   local line_text, line_width = line_number(item)
-  local max_width = list_content_width(picker) - selection_prefix_width(picker) - line_width
+  local max_width = picker_style.content_width(picker, line_width)
   local ret = {}
   if line_text then
     ret[#ret + 1] = {
@@ -78,7 +48,7 @@ function M.format(item, picker)
   end
   vim.list_extend(ret, file_picker.format_path(item, picker, {
     path = item.path or item.text or item.file or "",
-    max_width = math.max(max_width, 0),
+    max_width = max_width,
   }))
   return ret
 end

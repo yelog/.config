@@ -89,6 +89,62 @@ assert_format(false, 0)
 assert_format(true, 2, "IgitHunkChange")
 assert_format(true, 4, "IgitHunkAdd")
 
+local list_win = vim.api.nvim_open_win(vim.api.nvim_create_buf(false, true), false, {
+  relative = "editor", row = 0, col = 0, width = 68, height = 2, style = "minimal",
+})
+local layout_picker = {
+  list = { win = { win = list_win }, selected = {} },
+  matcher = {},
+  opts = {
+    icons = { files = { enabled = true }, ui = { selected = "● ", unselected = "○ " } },
+    formatters = { file = { icon_width = 2 } },
+  },
+}
+local original_icon = Snacks.util.icon
+Snacks.util.icon = function() return "I", "Special" end
+local function render(file, query, width)
+  vim.api.nvim_win_set_width(list_win, width)
+  layout_picker.matcher.pattern = query
+  local item = { text = file, file = file }
+  local text, marks = Snacks.picker.highlight.to_text(file_picker.format(item, layout_picker))
+  assert(item.file == file and item.text == file, "elision must only affect the display")
+  local prefix = #layout_picker.list.selected > 0 and 2 or 1
+  assert(vim.api.nvim_strwidth(text) <= width - prefix - 1, "row overflows the list: " .. text)
+  local column, matched = nil, {}
+  for _, mark in ipairs(marks) do
+    if mark.hl_group == "SnacksPickerMatch" then
+      matched[#matched + 1] = text:sub(mark.col + 1, mark.end_col)
+    elseif mark.hl_group == "SnacksPickerDir" then
+      column = vim.api.nvim_strwidth(text:sub(1, mark.col))
+    end
+  end
+  return text, table.concat(matched), column
+end
+
+local module_dir = "moss-framework/moss-framework-core/src/main/java/com/example/framework/core/dto/"
+local dto, dto_match, dto_col = render(module_dir .. "UserDTO.java", "User", 68)
+local _, _, type_col = render(module_dir .. "UserType.java", "User", 68)
+assert(dto_col and dto_col == type_col, "short filenames should align their directory columns")
+assert(dto:find("moss-framework-core/…/core/dto", 1, true), "keep the module and the nearest parents")
+assert(dto_match == "User", "the file match should follow the virtual icon")
+
+layout_picker.list.selected = { {} }
+local long = "框架/数据模块/src/main/java/试验/数据核心/framework/entity/用户DTO.java"
+local unicode, hit = render(long, "核心/用户", 54)
+assert(unicode:find("数据模块/…/数据核心/…/entity", 1, true), "keep a hit inside the collapsed path")
+assert(hit == "核心用户", "multibyte highlights should follow the padding and both ellipses")
+local narrow, narrow_hit = render(long:gsub("用户DTO", "很长的文件名称用户DTO"), "核心/用户", 24)
+assert(narrow:find("…", 1, true) and narrow_hit == "核心用户",
+  "narrow lists should retain both a directory hit and a match near the end of a wide filename")
+local _, multi_hit = render("auth/src/main/java/framework/auth/service/impl/CustomUserDetailsServiceImpl.java",
+  "framework/auth/User", 42)
+assert(multi_hit == "frameworkauthUser", "adjacent directory matches should fit alongside a long filename")
+for width = 4, 45 do
+  render(long, "用户", width)
+end
+Snacks.util.icon = original_icon
+vim.api.nvim_win_close(list_win, true)
+
 local exact = file_picker.filename_match_bonus("gateway/pom.xml", "moss-gateway/pom.xml")
 local boundary = file_picker.filename_match_bonus("gateway/appli", "moss-gateway/MossGatewayApplication.java")
 local substring = file_picker.filename_match_bonus("gateway/cati", "moss-gateway/MossGatewayApplication.java")
