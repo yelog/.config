@@ -18,7 +18,10 @@ return {
           },
         },
         input = {
+          -- Keep native Insert-mode Ctrl-U and treat leading spaces as query text.
+          bo = { autoindent = false },
           keys = {
+            ["<C-u>"] = { "list_scroll_up", mode = "n" },
             ["<Esc>"] = { "close", mode = { "n", "i" } },
           },
         },
