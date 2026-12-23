@@ -14,7 +14,8 @@ local formatted_item = {
   path = long_path,
   text = long_path,
   line = "public ResultData<Object> changeRoleUser(vo) {",
-  pos = { 147, 8 },
+  pos = { 147, 26 },
+  end_pos = { 147, 40 },
   idx = 1,
   score = 100,
 }
@@ -29,19 +30,31 @@ local fake_picker = {
       selected = { show_always = false },
     },
   },
-  matcher = { pattern = "SysRole" },
+  matcher = require("snacks.picker.core.matcher").new(),
   list = { win = { win = list_win }, selected = {} },
 }
+references.install_matcher(fake_picker)
+fake_picker.matcher:init("SysRole")
+
+local function hits(text, marks, group)
+  local chunks = {}
+  for _, mark in ipairs(marks) do
+    if mark.hl_group == group then
+      chunks[#chunks + 1] = text:sub(mark.col + 1, mark.end_col)
+    end
+  end
+  return table.concat(chunks)
+end
 
 local formatted = references.format(formatted_item, fake_picker)
 local formatted_text, formatted_marks = Snacks.picker.highlight.to_text(formatted)
 local available_width = vim.api.nvim_win_get_width(list_win) - 1
 assert(vim.startswith(formatted_text, "SysRoleController.java "),
-  "usage rows should show the filename before the directory path")
+  "usage rows should show the filename first")
 assert(not formatted_text:find("/repo/", 1, true), "usage rows should show the project-relative path")
-assert(formatted_text:find("…", 1, true), "long usage paths should truncate before the line number gutter")
-assert(vim.api.nvim_strwidth(formatted_text) <= available_width - vim.api.nvim_strwidth(" 147 "),
-  "the path should reserve space for the right-aligned line number")
+assert(formatted_text:find("changeRole", 1, true), "the source should follow the filename")
+assert(vim.api.nvim_strwidth(formatted_text) <= available_width - #"  147 " - 1,
+  "the code should leave a gap of two cells before the right-aligned line number")
 
 local right_align
 local path_match = false
@@ -52,9 +65,55 @@ for _, mark in ipairs(formatted_marks) do
     path_match = true
   end
 end
-assert(right_align and right_align.virt_text[1][1] == " 147 ",
+assert(right_align and right_align.virt_text[1][1] == "  147 "
+  and right_align.virt_text[1][2] == "SnacksPickerComment",
   "usage rows should pin the line number to the right edge")
 assert(path_match, "path matches should reuse the file search highlight")
+
+fake_picker.matcher:init("")
+local function code_row(item)
+  local text, marks = Snacks.picker.highlight.to_text(references.format(item, fake_picker))
+  for _, mark in ipairs(marks) do
+    if mark.hl_group == "SnacksPickerDesc" then
+      return vim.api.nvim_strwidth(text:sub(1, mark.col)), hits(text, marks, "SnacksPickerSearch")
+    end
+  end
+  error("missing code column: " .. text)
+end
+local column, reference = code_row(formatted_item)
+assert(reference == "changeRoleUser", "an empty search should highlight the original reference range")
+local short = vim.deepcopy(formatted_item)
+short.path = "模块/工具.java"
+short.line = "    服务.调用方法();"
+short.pos, short.end_pos = { 12, #"    服务." }, { 12, #"    服务.调用方法" }
+local short_column, unicode = code_row(short)
+assert(column == short_column, "the code column should align after filenames of different cell widths")
+assert(unicode == "调用方法", "source ranges should preserve UTF-8 byte offsets after removing indentation")
+
+local same_name = {}
+for _, module in ipairs({ "core", "auth" }) do
+  same_name[#same_name + 1] = {
+    file = "/repo/framework/moss-" .. module .. "/src/AccountService.java",
+    line = "return findUser(id);", pos = { 2, 7 }, end_pos = { 2, 15 },
+  }
+end
+references.finder({ items = same_name }, {
+  picker = fake_picker,
+  filter = { filter = function(_, items) return items end },
+  cwd = function() return "/repo" end,
+})
+for i, hint in ipairs({ "core", "auth" }) do
+  local text = Snacks.picker.highlight.to_text(references.format(same_name[i], fake_picker))
+  assert(text:find(hint, 1, true), "distinguish the modules of otherwise identical references")
+  assert(code_row(same_name[i]) == column, "a module hint should not move the code column")
+end
+
+local no_code = vim.deepcopy(formatted_item)
+no_code.line = "  "
+local path_only = Snacks.picker.highlight.to_text(references.format(no_code, fake_picker))
+assert(path_only:find("moss-service-common", 1, true) and path_only:find("…", 1, true)
+    and path_only:find("controller", 1, true) and not path_only:find("/repo/", 1, true),
+  "a blank source should fall back to the compact project-relative directory")
 
 local no_line = vim.deepcopy(formatted_item)
 no_line.pos = nil
@@ -69,11 +128,24 @@ Snacks.util.icon = function()
 end
 fake_picker.opts.icons.files.enabled = true
 local icon_text = Snacks.picker.highlight.to_text(references.format(formatted_item, fake_picker))
+local narrow_win = vim.api.nvim_open_win(vim.api.nvim_create_buf(false, true), false, {
+  relative = "editor", row = 0, col = 0, width = 39, height = 2, style = "minimal",
+})
+fake_picker.list.win.win = narrow_win
+local short_col, call = code_row(same_name[1])
+assert(short_col == code_row(short) and call == "findUser", "omit module hints before squeezing the code")
+fake_picker.matcher:init("AccountService")
+local narrow, narrow_marks = Snacks.picker.highlight.to_text(references.format(same_name[1], fake_picker))
+assert(hits(narrow, narrow_marks, "SnacksPickerMatch") == "AccountService",
+  "a long filename match should borrow space from the code column")
+assert(vim.api.nvim_strwidth(narrow) <= 39 - 1 - 1 - #"    2 ", "keep the line number clear in narrow windows")
+fake_picker.list.win.win = list_win
+vim.api.nvim_win_close(narrow_win, true)
 Snacks.util.icon = original_icon
 assert(vim.startswith(icon_text, "  SysRoleController.java "),
   "usage rows should keep the file icon aligned before the filename")
-assert(vim.api.nvim_strwidth(icon_text) <= available_width - vim.api.nvim_strwidth(" 147 "),
-  "the icon width should be included in path truncation")
+assert(vim.api.nvim_strwidth(icon_text) <= available_width - #"  147 " - 1,
+  "the icon width should be included in row truncation")
 fake_picker.opts.icons.files.enabled = false
 
 local tmp = vim.fn.tempname()
@@ -95,8 +167,9 @@ for index = 1, 160 do
 end
 vim.fn.writefile(role_lines, role_file)
 local user_lines = {}
+local long_prefix = string.rep("service.", 530)
 for index = 1, 30 do
-  user_lines[index] = index == 12 and "sysRoleService.changeRoleUser(vo);" or ("line " .. index)
+  user_lines[index] = index == 12 and (long_prefix .. "sysRoleService.changeRoleUser(vo);") or ("line " .. index)
 end
 vim.fn.writefile(user_lines, user_file)
 local other_lines = {}
@@ -118,9 +191,10 @@ local stub_items = {
   },
   {
     file = user_file,
-    text = user_file .. " sysRoleService.changeRoleUser(vo);",
-    line = "sysRoleService.changeRoleUser(vo);",
-    pos = { 12, 8 },
+    text = user_file .. " " .. user_lines[12],
+    line = user_lines[12],
+    pos = { 12, #long_prefix + #"sysRoleService." },
+    end_pos = { 12, #long_prefix + #"sysRoleService.changeRoleUser" },
   },
   {
     file = other_file,
@@ -146,6 +220,8 @@ end), "usage picker did not settle")
 assert(captured.include_declaration == false, "usage search should exclude declarations")
 assert(captured.include_current == true, "usage search should keep the current location")
 assert(captured.auto_confirm == true, "single usage results should auto-confirm")
+assert(captured.previewers.file.max_line_length == require("custom.picker_snippet").max_line_length,
+  "late references should use the same preview line limit as project search")
 assert(captured.jump.tagstack == true and captured.jump.reuse_win == true,
   "usage jumps should preserve the tag stack and reuse existing windows")
 assert(captured.format == references.format and captured.finder == references.finder,
@@ -186,12 +262,24 @@ assert(vim.deep_equal(results("controller/SysRole"), { role_rel }),
   "path queries should not fuzzy-match across the path and code fields")
 assert(vim.deep_equal(results("sysRoleService"), { user_rel }),
   "queries should still match code content")
+picker.preview:show(picker, { force = true })
+assert(vim.api.nvim_buf_get_lines(picker.preview.win.buf, 11, 12, false)[1] == user_lines[12],
+  "the preview should include an LSP reference beyond the usual line limit")
 assert(vim.deep_equal(results("changeRoleUser"), sorted({ role_rel, user_rel })),
   "code queries should match every reference containing the symbol")
 assert(vim.deep_equal(results("moss-service-common"), sorted({ role_rel, user_rel })),
   "directory queries should match the displayed relative path")
 assert(vim.deep_equal(results("SysUserController changeRoleUser"), { user_rel }),
   "space-separated terms should combine path and code matches")
+local mixed, mixed_marks = picker.list:format(picker:items()[1])
+assert(hits(mixed, mixed_marks, "SnacksPickerMatch"):find("SysUserController", 1, true)
+    and hits(mixed, mixed_marks, "SnacksPickerSearch"):find("changeRoleUser", 1, true),
+  "a mixed query should highlight both the filename and the code")
+assert(vim.deep_equal(results("path:server line:changeRoleUser"), sorted({ role_rel, user_rel })))
+local fields, field_marks = picker.list:format(picker:items()[1])
+assert(hits(fields, field_marks, "SnacksPickerMatch"):find("server", 1, true)
+    and hits(fields, field_marks, "SnacksPickerSearch"):find("changeRoleUser", 1, true),
+  "field filters should preserve both the matching directory and the call")
 assert(vim.deep_equal(results("moss-gateway"), { other_rel }),
   "directory-only queries should match outside the current file's module")
 assert(vim.deep_equal(results("unrelated"), { other_rel }),
@@ -201,8 +289,8 @@ assert(vim.deep_equal(results("controller/SysRole"), { role_rel }))
 local list_text, list_marks = picker.list:format(picker:items()[1])
 local filename_at = assert(list_text:find("SysRoleController.java ", 1, true),
   "rendered usage rows should show the filename")
-local directory_at = assert(list_text:find("moss-service-common", 1, true),
-  "rendered usage rows should show the relative directory path")
+local directory_at = assert(list_text:find("controller", 1, true),
+  "rendered usage rows should show the matched part of the relative directory path")
 assert(filename_at < directory_at, "rendered usage rows should keep the filename before the path")
 local rendered_line
 local rendered_match = false

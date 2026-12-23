@@ -151,9 +151,10 @@ local function truncate(text, width, first, last)
   return prefix .. "…"
 end
 
-local function compact_dir(dir, width, hits)
+function M.compact_dir(dir, width, hits)
   if strwidth(dir) <= width then return dir end
   if width < 3 then return "" end
+  hits = hits or {}
   local parts = path_components(dir)
   if #parts == 0 then return "" end
   local module = 1
@@ -231,13 +232,13 @@ local function fit_path(filename, dir, width, positions, align)
   local name = truncate(filename, width - reserve, first, last)
   local name_width = strwidth(name)
   local gap = 2 + math.max(0, math.min(30, math.floor(width * 0.4)) - name_width)
-  return name, compact_dir(dir, width - name_width - gap, hits), gap
+  return name, M.compact_dir(dir, width - name_width - gap, hits), gap
 end
 
 ---Render a filename-first path, optionally reserving width for trailing columns.
 ---@param item snacks.picker.Item
 ---@param picker snacks.Picker
----@param options? { path?: string, max_width?: number, align?: boolean }
+---@param options? { path?: string, max_width?: number, align?: boolean, query?: string }
 ---@return snacks.picker.Highlight[]
 function M.format_path(item, picker, options)
   options = options or {}
@@ -256,7 +257,7 @@ function M.format_path(item, picker, options)
   local content_offset = Snacks.picker.highlight.offset(ret)
 
   local available = options.max_width and math.max(options.max_width - content_offset, 0) or nil
-  local query = picker.matcher.pattern
+  local query = options.query or picker.matcher.pattern
   local positions = M.highlight_positions(query, path)
   local shown_filename, shown_dir, gap = fit_path(filename, dir, available, positions, options.align)
 

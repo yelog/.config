@@ -84,6 +84,10 @@ windows, including while the input is in Insert mode.
 In Snacks pickers, `▎` follows the cursor and `●` marks items selected with Tab. In dark TokyoNight,
 matches stay gold as the cursor moves. Files shows the filename first and shortens long directories
 around the matched segments, module and nearest parent. Searching and opening still use the full path.
+Find in Files puts the matching code first, followed by a compact path and a right-aligned line number.
+LSP References puts the filename first, with a module hint for duplicate names when space permits.
+The next column shows the call site. Both lists shorten long lines around the match and keep the
+original byte positions for preview and navigation.
 
 Switching between Files and Find in Files carries the exact live input text, including leading and trailing
 spaces, Unicode text, and queries with no results, together with the picker's working directory. When a search

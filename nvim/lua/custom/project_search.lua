@@ -1,5 +1,8 @@
 local M = {}
+local file_picker = require("custom.file_picker")
 local picker_git = require("custom.picker_git")
+local picker_style = require("custom.picker_style")
+local snippet = require("custom.picker_snippet")
 
 local states = {}
 local nbsp = "\194\160"
@@ -107,15 +110,7 @@ local function truncate_display(text, width)
   if width == 1 then
     return "…"
   end
-  local prefix = ""
-  for _, char in ipairs(vim.fn.split(text, "\\zs")) do
-    local candidate = prefix .. char
-    if display_width(candidate) > width - 1 then
-      break
-    end
-    prefix = candidate
-  end
-  return prefix .. "…"
+  return vim.fn.printf("%.*S", width - 1, text) .. "…"
 end
 
 local function toolbar_enabled(state, key)
@@ -141,7 +136,7 @@ local function build_toolbar(state, prefix, labels)
   local chunks = {}
   local items = {}
   if prefix then
-    chunks[#chunks + 1] = { toolbar_prefix, "FloatTitle" }
+    chunks[#chunks + 1] = { toolbar_prefix, "SnacksPickerTitle" }
   end
   for index, item in ipairs(toolbar_items) do
     local chip = option_chip(labels[index], toolbar_enabled(state, item.key))
@@ -335,9 +330,8 @@ function M.handle_mouse(picker, key, mouse)
   return ""
 end
 
-local function input_width(picker)
-  local input = picker.input
-  local win = input and input.win
+local function window_width(panel)
+  local win = panel and panel.win
   local winid = type(win) == "table" and win.win or win
   if type(winid) == "number" and vim.api.nvim_win_is_valid(winid) then
     return vim.api.nvim_win_get_width(winid)
@@ -350,7 +344,7 @@ function M.update_toolbar(picker)
   if not state then
     return
   end
-  local layout = M.toolbar_layout(state, input_width(picker))
+  local layout = M.toolbar_layout(state, window_width(picker.input))
   picker._project_search_toolbar = layout
   set_title(picker, "input", layout.chunks)
   picker:update_titles()
@@ -358,7 +352,7 @@ end
 
 function M.update_results(picker, loading)
   local summary = loading and "Searching..." or M.result_summary(picker.list.items)
-  local title = { { "Results", "FloatTitle" } }
+  local title = { { "Results", "SnacksPickerTitle" } }
   local scope = picker.opts._project_search_scope
   if scope then
     title[#title + 1] = { nbsp .. "[" .. scope .. "]", "SnacksPickerSpecial" }
@@ -430,16 +424,22 @@ end
 local function finder(opts, ctx)
   local effective = vim.deepcopy(opts)
   effective.args = M.build_args(opts, opts._project_search_base_args)
+  -- Keep late matches on long source lines without loading unbounded minified lines.
+  table.insert(effective.args, 1, "--max-columns=" .. snippet.max_line_length)
   vim.list_extend(effective.args, {
     "--pre", config_root .. "/scripts/properties-search", "--pre-glob=*.properties",
   })
   return require("snacks.picker.source.grep").grep(effective, ctx)
 end
 
+local function result_path(picker, item)
+  if not item.file or not vim.startswith(item.file, "/") then return item.file end
+  local cwd = item.cwd or picker.opts.cwd or vim.uv.cwd()
+  return vim.fs.relpath(cwd, item.file) or item.file
+end
+
 local function set_preview_title(picker, item)
-  local file = item.file
-  local cwd = item.cwd or vim.uv.cwd()
-  local relative = file and (vim.fs.relpath(cwd, file) or file) or nil
+  local relative = result_path(picker, item)
   item.title = relative
 
   if relative then
@@ -448,11 +448,14 @@ local function set_preview_title(picker, item)
     local icon, icon_hl = Snacks.util.icon(filename, "file", {
       fallback = picker.opts.icons.files,
     })
+    local width = window_width(picker.preview) - display_width(icon) - 3
+    filename = truncate_display(filename, width)
     local title = {
       { icon .. " ", icon_hl },
       { filename, picker_git.highlight(item, picker) or "SnacksPickerFile" },
     }
-    if directory ~= "." then
+    directory = file_picker.compact_dir(directory, width - display_width(filename) - 3)
+    if directory ~= "." and directory ~= "" then
       title[#title + 1] = { string.rep(nbsp, 3) .. directory, "SnacksPickerComment" }
     end
     set_title(picker, "preview", title)
@@ -491,6 +494,7 @@ local function on_show(picker)
       vim.schedule(function()
         scheduled = false
         if not picker.closed and picker.shown then
+          if picker.preview.item then set_preview_title(picker, picker.preview.item) end
           M.update_toolbar(picker)
         end
       end)
@@ -539,28 +543,37 @@ local function preview(ctx)
       ctx.preview:loc()
     end
   end
+  snippet.reveal(ctx)
 end
 
 local function format(item, picker)
+  local line, line_width = snippet.location(item)
+  local width = picker_style.content_width(picker, line_width) or (80 - line_width)
+  local tail = {}
+  local path = result_path(picker, item)
+  -- Leave the snippet at least 24 cells. At narrow widths the preview
+  -- title still identifies the file, so the list can omit its name.
+  local path_width = math.min(math.floor(width * 0.4), width - 26)
+  if path and path_width >= 10 then
+    local name = truncate_display(vim.fs.basename(path), path_width)
+    local dir = file_picker.compact_dir(vim.fs.dirname(path) or "", path_width - display_width(name) - 1)
+    if dir ~= "." and dir ~= "" then
+      tail[#tail + 1] = { dir .. "/", "SnacksPickerDir" }
+      width = width - display_width(dir) - 1
+    end
+    tail[#tail + 1] = { name, picker_git.highlight(item, picker) or "SnacksPickerDesc" }
+    width = width - display_width(name)
+  end
+  if line then tail[#tail + 1] = { line, "SnacksPickerComment" } end
+
   local ret = {}
   if item.line then
-    Snacks.picker.highlight.format(item, item.line, ret)
-    for _, pos in ipairs(item.positions or {}) do
-      ret[#ret + 1] = {
-        col = pos - 1,
-        end_col = pos,
-        hl_group = "SnacksPickerSearch",
-        priority = 200,
-      }
-    end
+    snippet.append(ret, item.line, width - 2, item.positions or {}, "SnacksPickerFile")
   end
-  if item.file then
+  if #tail > 0 then
     ret[#ret + 1] = {
       col = 0,
-      virt_text = {
-        { vim.fn.fnamemodify(item.file, ":t"), picker_git.highlight(item, picker) or "SnacksPickerComment" },
-        { " " .. (item.pos and item.pos[1] or 0), "SnacksPickerComment" },
-      },
+      virt_text = tail,
       virt_text_pos = "right_align",
       hl_mode = "combine",
     }
@@ -580,6 +593,7 @@ function M.source()
     config = configure,
     finder = finder,
     preview = preview,
+    previewers = { file = { max_line_length = snippet.max_line_length } },
     format = format,
     on_show = on_show,
     actions = {

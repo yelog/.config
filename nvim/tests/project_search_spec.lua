@@ -198,7 +198,6 @@ local preview_reads = 0
 _G.Snacks = {
   util = { icon = function() return "I", "Special" end },
   picker = {
-    highlight = { format = function(_, line, ret) ret[#ret + 1] = { line } end },
     preview = { file = function() preview_reads = preview_reads + 1 end },
   },
 }
@@ -250,13 +249,14 @@ local item = { file = "src/example.lua", line = "a = 2", positions = { 5 }, pos 
 local function assert_format(git_hl)
   picker.highlights[item.file] = git_hl
   local row = source.format(item, picker)
-  assert_equal({ item.line }, row[1], "search result text should be preserved")
-  assert_equal({ col = 4, end_col = 5, hl_group = "SnacksPickerSearch", priority = 200 }, row[2],
+  assert_equal({ item.line, "SnacksPickerFile" }, row[1], "search snippets should use the primary text color")
+  assert_equal({ col = 4, end_col = 5, hl_group = "SnacksPickerSearch", priority = 4097 }, row[2],
     "search terms should keep their match highlight")
   assert_equal("right_align", row[3].virt_text_pos)
   assert_equal({
-    { "example.lua", git_hl or "SnacksPickerComment" },
-    { " 17", "SnacksPickerComment" },
+    { "src/", "SnacksPickerDir" },
+    { "example.lua", git_hl or "SnacksPickerDesc" },
+    { "   17 ", "SnacksPickerComment" },
   }, row[3].virt_text, "only the filename should receive the Git color")
 
   source.preview({ item = item, picker = picker })
@@ -273,5 +273,53 @@ assert_equal("IgitHunkChange", picker.layout.wins.preview.meta.title_tpl[2][2],
 assert_equal(1, preview_reads, "updating the title should not reload the preview")
 assert_format("IgitHunkChange")
 assert_format("IgitHunkAdd")
+
+vim.o.columns = 160
+local win = vim.api.nvim_open_win(vim.api.nvim_create_buf(false, true), false, {
+  relative = "editor", row = 0, col = 0, width = 32, height = 3,
+})
+picker.list.win = { win = win }
+picker.preview.win = { win = win }
+local prefix = "\t  return " .. string.rep("服务.", 30)
+local hit = "提交人"
+local long = {
+  file = "moss/modules/core/src/main/java/com/example/service/AccountService.java",
+  line = prefix .. hit .. "(id);",
+  positions = vim.fn.range(#prefix + 1, #prefix + #hit),
+  pos = { 12345, #prefix },
+  end_pos = { 12345, #prefix + #hit },
+}
+local original = vim.deepcopy(long)
+local function check_row(width)
+  vim.api.nvim_win_set_width(win, width)
+  local row = source.format(long, picker)
+  local text, mark, tail = row[1][1], row[2], row[3].virt_text
+  assert_equal(hit, text:sub(mark.col + 1, mark.end_col), "clipping should preserve the Chinese match")
+  assert_equal("SnacksPickerSearch", mark.hl_group)
+  assert_equal({ " 12345 ", "SnacksPickerComment" }, tail[#tail], "large line numbers should expand the gutter")
+  local label = ""
+  for _, chunk in ipairs(tail) do label = label .. chunk[1] end
+  local used = vim.api.nvim_strwidth(text .. label) + 2
+  assert(used <= require("custom.picker_style").content_width(picker, 0), "metadata should never overlap code")
+  return label
+end
+assert_equal(" 12345 ", check_row(32), "narrow results should keep the hit and line number")
+picker.list.selected = { long }
+assert(check_row(68):find("AccountService.java", 1, true), "medium results should show the filename")
+assert(check_row(140):find("core/…/.*/service/AccountService%.java"),
+  "wide results should include the module and nearest directory")
+assert_equal(original, long, "rendering must not modify the original line or jump target")
+vim.api.nvim_win_set_width(win, 32)
+source.preview({ item = long, picker = picker })
+local narrow_title = picker.layout.wins.preview.meta.title_tpl
+assert_equal("AccountService.java", narrow_title[2][1], "the preview title should keep the basename")
+assert_equal(long.file, long.title, "the item should retain its full path")
+vim.api.nvim_win_close(win, true)
+
+local repeats = source.format({ line = "\t   a\t+ a", positions = { 4, 5, 9 } }, picker)
+assert_equal(" a + a", repeats[1][1], "remove indentation up to a literal whitespace match")
+assert_equal(0, repeats[2].col)
+assert_equal(2, repeats[2].end_col)
+assert_equal(5, repeats[3].col, "the second match should follow a compacted tab")
 
 print("project-search-tests: ok")

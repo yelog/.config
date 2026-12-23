@@ -20,6 +20,7 @@ vim.fn.writefile({
   "SELECT * FROM MAIL_JOB WHERE id = 1",
   "mail_job = something",
   " mail_job leading",
+  "\t\t" .. string.rep("service.", 90) .. "findUser(提交人);",
 }, dir .. "/Test.java")
 
 local ok, err = xpcall(function()
@@ -104,6 +105,20 @@ local ok, err = xpcall(function()
     "\194\160[Mask: All files]",
     " ",
   }, initial_title), "the initial toolbar should show all full labels")
+
+  local late = search("提交人")
+  assert(#late == 1 and late[1]:find("findUser(提交人);", 1, true), "rg must retain matches beyond 500 bytes")
+  local result = picker:current()
+  local snippet, marks = picker.list:format(result)
+  assert(snippet:find("findUser(提交人);", 1, true), "a late match should be visible with its context")
+  assert(vim.iter(marks):any(function(mark)
+    return mark.hl_group == "SnacksPickerSearch" and snippet:sub(mark.col + 1, mark.end_col) == "提交人"
+  end), "the clipped snippet should highlight the exact Chinese match")
+  picker.preview:show(picker, { force = true })
+  assert(vim.api.nvim_buf_get_lines(picker.preview.win.buf, 5, 6, false)[1] == late[1],
+    "the preview should keep the original long line")
+  assert(vim.deep_equal(result.pos, vim.api.nvim_win_get_cursor(picker.preview.win.win)),
+    "the preview should use the original byte column")
 
   local all = {
     " mail_job leading",
@@ -292,6 +307,14 @@ local ok, err = xpcall(function()
     end
     return chunks
   end)()), "the resized toolbar should show compact labels without the title")
+  search("提交人")
+  picker.preview:show(picker, { force = true })
+  vim.cmd.redraw()
+  local win = picker.preview.win.win
+  local info = vim.fn.getwininfo(win)[1]
+  local screen = vim.fn.screenpos(win, result.pos[1], result.pos[2] + 1)
+  assert(screen.row >= info.winrow and screen.row < info.winrow + info.height,
+    "when the line wraps beyond the preview height, the match should stay on screen")
   picker:close()
 end, debug.traceback)
 
